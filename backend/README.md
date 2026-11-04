@@ -76,3 +76,24 @@ evaluation_metrics JSONB, model_version) -- no FK; metadata only
 ```{ "status": "success", "data": { }, "message": null }
 { "status": "error", "error": { "code": "MODEL_UNAVAILABLE", "message": "...", "details": null } }
 ```
+
+# Api routes
+
+Method Path Auth Notes
+GET /api/health none App status, DB ping, number of models loaded
+POST /api/auth/login, /register none / admin JWT access token
+GET /api/auth/me JWT
+GET /api/servers JWT Pagination and status filter
+POST /api/servers admin / agent 201, 409 on duplicate
+GET /api/servers/{server_id} JWT 404 if missing
+POST /api/metrics agent key Single or batch; validates ranges (0–100 for percentages)
+GET /api/metrics/{server_id} JWT from, to, limit
+GET /api/analytics/overview JWT Fleet totals, average utilisation, idle servers, open anomalies
+POST /api/ml/predict JWT CPU forecast, with prediction_horizon_minutes
+POST /api/ml/detect-anomaly JWT Score and severity; persists an AnomalyEvent above threshold
+POST /api/ml/classify JWT Cluster and label; persists to ServerClusters
+GET /api/ml/status JWT Per-model: loaded, version, last training run, metrics
+GET /api/recommendations JWT Filters: status, priority, server
+POST /api/recommendations/{id}/approve admin / analyst 409 if already decided
+POST /api/recommendations/{id}/reject admin / analyst Same rules
+GET /api/sustainability/analytics JWT Energy, CO₂, trends, projected savings
