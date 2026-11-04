@@ -4,3 +4,39 @@ This directory contains the backend services and REST APIs of GreenOps.
 
 Responsible Member: Prasheel Kumar Singh
 Technology: Python, FastAPI, PostgreSQL, SQLAlchemy, Pydantic
+
+#Folder Structure
+greenops-backend/
+├── app/
+│ ├── main.py # app factory, lifespan (load models), CORS, routers
+│ ├── core/
+│ │ ├── config.py # pydantic-settings, reads .env
+│ │ ├── security.py # password hashing, JWT, API-key check
+│ │ ├── database.py # engine, SessionLocal, get_db
+│ │ ├── logging.py
+│ │ └── exceptions.py # custom exceptions + handlers
+│ ├── models/ # one file per table group
+│ ├── schemas/ # common.py (envelope), server.py, metric.py, ml.py ...
+│ ├── repositories/
+│ ├── services/
+│ │ ├── auth_service.py
+│ │ ├── server_service.py
+│ │ ├── metric_service.py
+│ │ ├── analytics_service.py
+│ │ ├── recommendation_service.py
+│ │ ├── sustainability_service.py
+│ │ └── ml/
+│ │ ├── registry.py # loads/caches models
+│ │ ├── predictor.py # CPU forecast
+│ │ ├── anomaly.py
+│ │ └── classifier.py # clustering / workload class
+│ ├── api/
+│ │ ├── deps.py # get_db, get_current_user, require_role
+│ │ └── routers/ # health, auth, servers, metrics, analytics, ml, recommendations, sustainability
+│ └── ml_models/ # \*.joblib + manifest.json (git-ignored)
+├── alembic/
+├── tests/
+├── requirements.txt
+├── .env.example
+├── alembic.ini
+└── README.md
