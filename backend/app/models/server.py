@@ -34,3 +34,9 @@ class Server(Base):
     metrics: Mapped[list["ServerMetric"]] = relationship(
         back_populates="server", cascade="all, delete-orphan", passive_deletes=True
     )
+    predictions: Mapped[list["ModelPrediction"]] = relationship(
+        back_populates="server", cascade="all, delete-orphan", passive_deletes=True
+    )
+    anomalies: Mapped[list["AnomalyEvent"]] = relationship(
+        back_populates="server", cascade="all, delete-orphan", passive_deletes=True
+    )
