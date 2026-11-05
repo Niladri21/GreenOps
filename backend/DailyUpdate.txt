@@ -1,0 +1,6 @@
+Day 1:
+Installed all the required lib and set all the file structure and also added agent.md 
+Connected with PostgreSQL Local server to work with databases[completed]
+
+Day 2: 
+Started with designing models In total there are 12 model whcih is need to be designed and 6 got designed and registered today on init [completed]
