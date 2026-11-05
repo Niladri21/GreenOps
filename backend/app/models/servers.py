@@ -31,3 +31,6 @@ class Server(Base):
     )
 
     owner: Mapped["User"] = relationship(back_populates="servers")
+    metrics: Mapped[list["ServerMetric"]] = relationship(
+        back_populates="server", cascade="all, delete-orphan", passive_deletes=True
+    )
