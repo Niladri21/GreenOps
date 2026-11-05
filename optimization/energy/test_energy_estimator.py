@@ -17,11 +17,6 @@ import math
 import unittest
 
 try:
-    import pytest
-except ImportError:  # pragma: no cover
-    pytest = None  # type: ignore[assignment]
-
-try:
     from .cloud_energy import apply_pue_overhead
     from .estimator import (
         EnergyEstimationError,
