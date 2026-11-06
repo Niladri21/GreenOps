@@ -40,3 +40,12 @@ class Server(Base):
     anomalies: Mapped[list["AnomalyEvent"]] = relationship(
         back_populates="server", cascade="all, delete-orphan", passive_deletes=True
     )
+    recommendations: Mapped[list["OptimizationRecommendation"]] = relationship(
+        back_populates="server", cascade="all, delete-orphan", passive_deletes=True
+    )
+    energy_estimates: Mapped[list["EnergyEstimate"]] = relationship(
+        back_populates="server", cascade="all, delete-orphan", passive_deletes=True
+    )
+    carbon_estimates: Mapped[list["CarbonEstimate"]] = relationship(
+        back_populates="server", cascade="all, delete-orphan", passive_deletes=True
+    )
