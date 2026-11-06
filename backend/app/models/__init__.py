@@ -4,6 +4,9 @@ from app.models.server_metric import ServerMetric
 from app.models.model_training_run import ModelTrainingRun
 from app.models.model_prediction import ModelPrediction
 from app.models.anomaly_event import AnomalyEvent
+from app.models.optimization_recommendation import OptimizationRecommendation
+from app.models.energy_estimate import EnergyEstimate
+from app.models.carbon_estimate import CarbonEstimate
 
 __all__ = [
     "User",
@@ -12,4 +15,7 @@ __all__ = [
     "ModelTrainingRun",
     "ModelPrediction",
     "AnomalyEvent",
+    "OptimizationRecommendation",
+    "EnergyEstimate",
+    "CarbonEstimate",
 ]
