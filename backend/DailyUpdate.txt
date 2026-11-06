@@ -1,0 +1,13 @@
+Day 1:
+Installed all the required lib and set all the file structure and also added agent.md 
+Also learned: always activate the venv, URL-encode special characters in the DB password, and keep .env out of git.
+Connected with PostgreSQL Local server to work with databases[in progress]
+
+Day 2: 
+Started with designing models In total there are 12 model which is need to be designed and 6 got designed and registered today on init [completed]
+I know the MERN stack and I’m using AI help to learn FastAPI and PostgreSQL, making sure I understand each step. In MERN I defined models with Mongoose and registered them. Here the same idea uses SQLAlchemy models registered in models/__init__.py, but with a strict schema, foreign keys, and migrations through Alembic.
+
+
+
+Day 3:
+Today regitered the left 6 models and 
