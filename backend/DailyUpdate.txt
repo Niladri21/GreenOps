@@ -10,3 +10,4 @@ I know the MERN stack and I’m using AI help to learn FastAPI and PostgreSQL, m
 
 
 Day 3:
+Today regitered the left 6 models and 
