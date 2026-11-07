@@ -32,3 +32,5 @@ as i am a mern stack developer sql database felt different
 ->A “server” registered in pgAdmin is just a saved connection, not a database.
 ->URL-encode special characters (@ becomes %40) in database URLs, or use a simple password locally.
 ->Always activate the venv, and never move a project folder with a venv inside it.
+
+Day 4:
