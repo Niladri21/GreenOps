@@ -50,7 +50,7 @@ class DiskCollector(BaseCollector):
                 write_bytes = int(max(0, io_counters.write_bytes))
                 read_count = int(max(0, io_counters.read_count))
                 write_count = int(max(0, io_counters.write_count))
-        except (AttributeError, NotImplementedError, OSError):
+        except (AttributeError, NotImplementedError, OSError, RuntimeError):
             pass
 
         return {

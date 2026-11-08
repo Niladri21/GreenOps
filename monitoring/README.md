@@ -1,136 +1,135 @@
-# GreenOps — Monitoring Module
+# GreenOps Infrastructure Monitoring Agent
 
-## Overview
-The Monitoring module collects infrastructure metrics from AWS cloud resources and on-premises machines.
+An enterprise-grade, resilient telemetry agent built in Python for collecting, buffering, and dispatching real-time host infrastructure metrics (CPU, RAM, Disk, and Network). Designed as the foundational telemetry provider for the GreenOps energy estimation, carbon tracking, and optimization recommendation engines.
 
-It provides a unified telemetry collection pipeline so that GreenOps can monitor infrastructure utilization across different environments.
+---
 
-**Assigned Member:** Member 3 — Monitoring and Infrastructure Developer
+## Architecture Overview
 
-## Technology Stack
-- Python
-- Boto3
-- psutil
-- Prometheus
-- Node Exporter
-- Requests / HTTPX
+The monitoring agent follows a decoupled, resilient architecture (**Architecture 2**):
 
-## Folder Structure
-```text
+```
 monitoring/
-├── agent/
-│   ├── __init__.py
-│   ├── main.py
-│   ├── scheduler.py
-│   └── config.py
-├── collectors/
-│   ├── base.py
-│   ├── cloud/
-│   │   └── aws.py
-│   └── onprem/
-│       ├── system.py
-│       └── prometheus.py
-├── exporters/
-│   └── prometheus.py
-├── normalizer/
-│   └── metrics.py
-├── schemas/
-│   ├── resource.py
+├── config/                  # Settings and persistent host UUID management
+│   └── settings.py
+├── formatters/              # Pydantic v2 schemas and validation models
 │   └── telemetry.py
-├── config/
-├── tests/
-├── requirements.txt
-└── README.md
+├── collectors/              # Hardware extraction via abstract base classes
+│   ├── base.py              # Resilient error-handling wrapper and BaseCollector
+│   ├── cpu_collector.py     # Utilization, frequency, context switches, cores
+│   ├── memory_collector.py  # RAM and swap allocation and percentages
+│   ├── disk_collector.py    # Primary mount capacity and disk I/O metrics
+│   └── network_collector.py # Stateful throughput (bps), packets, drops, errors
+├── engine/                  # Scheduling and state management
+│   ├── buffer.py            # Thread-safe ring buffer with backpressure eviction
+│   └── scheduler.py         # Drift-compensated collection and dispatch coordinator
+├── exporters/               # Delivery pipeline
+│   ├── base.py              # Abstract BaseExporter
+│   ├── http_exporter.py     # Primary HTTP ingestion with exponential backoff
+│   └── file_exporter.py     # Local JSON Lines spooler for offline fallback
+├── tests/                   # Pytest test suite with mocked hardware sensors
+├── systemd/                 # Linux daemon service configurations
+│   └── greenops-agent.service
+├── requirements.txt         # Module dependencies
+└── main.py                  # Daemon entry point with graceful signal teardown
 ```
 
-## Core Responsibilities
+### Key Technical Capabilities
 
-1. **AWS Monitoring:** Discover EC2 resources and collect supported CloudWatch metrics.
-2. **On-Premises Monitoring:** Collect CPU, memory, disk, and network metrics using a Python agent.
-3. **Prometheus Integration:** Support Node Exporter and Prometheus-based metric collection.
-4. **Telemetry Normalization:** Convert different provider metrics into a common schema.
-5. **Secure Transmission:** Send collected data to the Backend using authenticated HTTPS.
-6. **Collection Reliability:** Implement scheduling, retries, and bounded local buffering.
+1. **Persistent Machine Identity**: Generates a deterministic UUIDv5 derived from hardware signatures (`node`, `machine`, `processor`, `os`), cached in `.server_id` to prevent identifier drift across reboots.
+2. **Defensive Extraction**: All metric collectors inherit from `BaseCollector` and utilize the `@safe_collector` decorator to catch `psutil.Error`, `PermissionError`, or missing virtual filesystem interfaces without crashing the daemon.
+3. **Stateful Throughput**: `NetworkCollector` tracks temporal byte deltas across collection intervals to compute real-time transmission and reception throughput (`tx_throughput_bps` and `rx_throughput_bps`), with protections against negative deltas (counter wrap or interface reset).
+4. **Drift-Compensated Polling**: `CollectionEngine` computes harvest and dispatch execution latency, adjusting sleep intervals to maintain precise sample intervals.
+5. **Two-Tier Resilient Delivery**:
+   - Primary: `HTTPExporter` sends JSON batches to the backend API using `requests.Session` with `urllib3` exponential retries for transient HTTP errors (500, 502, 503, 504).
+   - Fallback: On network outage, `FileExporter` writes batches to local timestamped `.jsonl` files in `monitoring/data/fallback/` and automatically backfills them once upstream connectivity returns.
 
-## Monitoring Workflow
+---
 
-```text
-AWS Infrastructure       On-Premises Infrastructure
-       |                           |
-       v                           v
-CloudWatch Collector        GreenOps Python Agent
-       |                     /             \
-       |                    v               v
-       |                 psutil       Node Exporter
-       |                    \               /
-       +---------------------+-------------+
-                             |
-                             v
-                    Telemetry Normalizer
-                             |
-                             v
-                    Schema Validation
-                             |
-                             v
-                  Authenticated HTTPS
-                             |
-                             v
-                     GreenOps Backend
+## Environment Variables
+
+All settings can be configured via environment variables prefixed with `GREENOPS_`:
+
+| Environment Variable | Default | Description |
+| :--- | :--- | :--- |
+| `GREENOPS_POLLING_INTERVAL_SECONDS` | `60` | Telemetry polling cadence in seconds. |
+| `GREENOPS_BUFFER_MAX_SIZE` | `1000` | In-memory ring buffer capacity before oldest-record eviction. |
+| `GREENOPS_BACKEND_API_URL` | `http://localhost:8000/api/v1/telemetry` | Target HTTP endpoint for telemetry ingestion. |
+| `GREENOPS_BACKEND_API_KEY` | `None` | Optional Bearer authorization token for API ingestion. |
+| `GREENOPS_FALLBACK_EXPORT_DIR` | `monitoring/data/fallback` | Directory for offline `.jsonl` fallback spooling. |
+
+---
+
+## Setup & Virtual Environment Activation
+
+### Windows (PowerShell)
+```powershell
+# 1. Create virtual environment
+uv venv venv --python 3.11 --seed
+# Or standard Python: py -3.11 -m venv venv
+
+# 2. Activate virtual environment
+.\venv\Scripts\Activate.ps1
+
+# 3. Install dependencies
+uv pip install -r monitoring/requirements.txt
 ```
 
-## Supported Metrics
+### Linux / macOS (Bash)
+```bash
+# 1. Create virtual environment
+python3 -m venv venv
 
-| Metric | Description |
-|---|---|
-| CPU utilization | Percentage of CPU usage |
-| Memory utilization | Percentage of memory usage |
-| Disk utilization | Disk capacity usage percentage |
-| Network in | Incoming bytes |
-| Network out | Outgoing bytes |
-| Disk read | Disk read bytes |
-| Disk write | Disk write bytes |
+# 2. Activate virtual environment
+source venv/bin/activate
 
-Metric availability depends on the collection source.
+# 3. Install dependencies
+pip install -r monitoring/requirements.txt
+```
 
-**Important:** Standard EC2 CloudWatch metrics do not generally provide guest memory utilization or filesystem capacity utilization. Use CloudWatch Agent or another guest-level collector for these metrics.
+---
 
-## Setup
+## How to Run
+
+### 1. Manual Execution
+Run the daemon entry point from the project root:
+```bash
+python -m monitoring.main
+# or
+python monitoring/main.py
+```
+
+To stop gracefully, press `Ctrl + C` (`SIGINT`). The agent catches the signal, drains remaining buffered telemetry, and closes network connections cleanly.
+
+### 2. Single Diagnostic Harvest
+Test extraction and print the live JSON payload:
+```bash
+python -c "from monitoring.engine.scheduler import CollectionEngine; engine = CollectionEngine(); print(engine._harvest_cycle().to_json(indent=2))"
+```
+
+### 3. Running the Test Suite
+Execute unit tests with mocked hardware sensors:
+```bash
+pytest monitoring/tests/ -v
+```
+
+---
+
+## Production Deployment (Linux Systemd)
+
+To install and run the GreenOps Monitoring Agent as a systemd background service on Linux:
 
 ```bash
-cd monitoring
-python -m venv venv
+# 1. Copy service configuration to systemd directory
+sudo cp monitoring/systemd/greenops-agent.service /etc/systemd/system/
+
+# 2. Reload systemd daemon
+sudo systemctl daemon-reload
+
+# 3. Enable and start the agent service
+sudo systemctl enable --now greenops-agent
+
+# 4. Inspect agent logs and status
+sudo systemctl status greenops-agent
+sudo journalctl -u greenops-agent -f
 ```
-
-Activate the environment and install dependencies:
-
-```bash
-pip install -r requirements.txt
-```
-
-Run the monitoring agent:
-
-```bash
-python -m agent.main
-```
-
-Configure the Backend endpoint and collection settings through environment variables or the configuration system.
-
-## Development Guidelines
-- Keep AWS and on-premises collectors separate.
-- Use a common telemetry schema.
-- Include timestamps in UTC.
-- Preserve metric units and collection intervals.
-- Represent missing values as null, not zero.
-- Never hardcode AWS credentials.
-- Use least-privilege IAM permissions.
-- Use authenticated outbound HTTPS to communicate with the Backend.
-- Implement retries and bounded buffering for network failures.
-
-## Integration Dependencies
-- Backend: receives normalized telemetry.
-- ML: consumes historical telemetry through the Backend.
-- Optimization: uses collected metrics to evaluate resource utilization.
-- Frontend: displays the monitoring information through Backend APIs.
-
-## Expected Outcome
-A reliable hybrid monitoring system capable of collecting and normalizing infrastructure telemetry from AWS and on-premises environments.

@@ -1,7 +1,7 @@
 """GreenOps Monitoring Agent Configuration Manager.
 
 Handles environment configuration via pydantic-settings with a `GREENOPS_` prefix
-and manages persistent hardware-derived server identification.
+and manages persistent hardware-derived server identification anchored to the module path.
 """
 
 from __future__ import annotations
@@ -13,6 +13,9 @@ from typing import Optional
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Base directory dynamically resolved to the monitoring package root
+_MONITORING_ROOT: Path = Path(__file__).resolve().parent.parent
 
 
 class Settings(BaseSettings):
@@ -48,13 +51,13 @@ class Settings(BaseSettings):
         description="Optional API authorization token passed as Bearer or custom header.",
     )
 
-    # Export Fallbacks & Storage
+    # Export Fallbacks & Storage (dynamically anchored to monitoring module root)
     fallback_export_dir: Path = Field(
-        default=Path("monitoring/data/fallback"),
+        default=_MONITORING_ROOT / "data" / "fallback",
         description="Local directory for spooling failed payloads when backend is unreachable.",
     )
     server_id_file_path: Path = Field(
-        default=Path("monitoring/.server_id"),
+        default=_MONITORING_ROOT / ".server_id",
         description="Path to hidden file caching hardware-derived server identifier.",
     )
 
@@ -99,4 +102,3 @@ class Settings(BaseSettings):
 
 # Global singleton instance for convenient access across modules
 settings = Settings()
-
