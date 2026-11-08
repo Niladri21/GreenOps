@@ -29,7 +29,7 @@ class NetworkCollector(BaseCollector):
             if initial_io:
                 self._last_bytes_sent = int(max(0, initial_io.bytes_sent))
                 self._last_bytes_recv = int(max(0, initial_io.bytes_recv))
-        except (AttributeError, NotImplementedError, OSError):
+        except (AttributeError, NotImplementedError, OSError, RuntimeError):
             pass
 
     @safe_collector()
@@ -53,7 +53,8 @@ class NetworkCollector(BaseCollector):
         tx_throughput_bps = 0.0
         rx_throughput_bps = 0.0
 
-        if time_delta > 0.0:
+        # Protect against artificial spike on sub-second initial collection (< 0.2s)
+        if time_delta >= 0.2:
             delta_sent = current_bytes_sent - self._last_bytes_sent
             delta_recv = current_bytes_recv - self._last_bytes_recv
 
@@ -62,6 +63,7 @@ class NetworkCollector(BaseCollector):
             if delta_recv >= 0:
                 rx_throughput_bps = float(delta_recv / time_delta)
 
+        # Update persistent baseline state
         self._last_time = now
         self._last_bytes_sent = current_bytes_sent
         self._last_bytes_recv = current_bytes_recv
@@ -78,4 +80,3 @@ class NetworkCollector(BaseCollector):
             "drop_in": drop_in,
             "drop_out": drop_out,
         }
-

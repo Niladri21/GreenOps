@@ -1,0 +1,35 @@
+[Unit]
+Description=GreenOps Infrastructure Telemetry Monitoring Agent
+Documentation=https://github.com/GreenOps/GreenOps
+After=network.target network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=greenops
+Group=greenops
+WorkingDirectory=/opt/greenops
+Environment=PYTHONUNBUFFERED=1
+EnvironmentFile=-/etc/default/greenops-agent
+
+ExecStart=/opt/greenops/venv/bin/python -m monitoring.main
+ExecStop=/bin/kill -s SIGTERM $MAINPID
+
+Restart=always
+RestartSec=10
+TimeoutStopSec=30
+
+# Security and Sandbox Hardening
+ProtectSystem=full
+ProtectHome=read-only
+NoNewPrivileges=true
+PrivateTmp=true
+
+# Logging
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=greenops-agent
+
+[Install]
+WantedBy=multi-user.target
+

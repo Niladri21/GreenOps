@@ -10,7 +10,10 @@ from typing import Any, Dict, List, Optional
 
 import psutil
 
-from monitoring.collectors.base import BaseCollector, safe_collector
+try:
+    from monitoring.collectors.base import BaseCollector, safe_collector
+except ImportError:
+    from collectors.base import BaseCollector, safe_collector
 
 
 class CPUCollector(BaseCollector):
@@ -18,8 +21,11 @@ class CPUCollector(BaseCollector):
 
     def __init__(self) -> None:
         super().__init__(name="CPUCollector")
-        psutil.cpu_percent(interval=None)
-        psutil.cpu_percent(interval=None, percpu=True)
+        try:
+            psutil.cpu_percent(interval=None)
+            psutil.cpu_percent(interval=None, percpu=True)
+        except (psutil.Error, OSError, PermissionError, RuntimeError):
+            pass
 
     @safe_collector()
     def collect(self) -> Optional[Dict[str, Any]]:
@@ -37,7 +43,7 @@ class CPUCollector(BaseCollector):
             freq_info = psutil.cpu_freq()
             if freq_info and freq_info.current:
                 frequency_mhz = float(max(0.0, freq_info.current))
-        except (AttributeError, NotImplementedError, OSError):
+        except (AttributeError, NotImplementedError, OSError, RuntimeError):
             frequency_mhz = None
 
         context_switches: Optional[int] = None
@@ -47,7 +53,7 @@ class CPUCollector(BaseCollector):
             if stats:
                 context_switches = int(stats.ctx_switches)
                 interrupts = int(stats.interrupts)
-        except (AttributeError, NotImplementedError, OSError):
+        except (AttributeError, NotImplementedError, OSError, RuntimeError):
             pass
 
         return {

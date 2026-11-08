@@ -10,7 +10,10 @@ from typing import Any, Dict, Optional
 
 import psutil
 
-from monitoring.collectors.base import BaseCollector, safe_collector
+try:
+    from monitoring.collectors.base import BaseCollector, safe_collector
+except ImportError:
+    from collectors.base import BaseCollector, safe_collector
 
 
 class MemoryCollector(BaseCollector):
@@ -36,7 +39,7 @@ class MemoryCollector(BaseCollector):
                 swap_total_bytes = int(max(0, swap.total))
                 swap_used_bytes = int(max(0, swap.used))
                 swap_percent = float(max(0.0, min(100.0, swap.percent)))
-        except (AttributeError, NotImplementedError, OSError):
+        except (AttributeError, NotImplementedError, OSError, RuntimeError):
             pass
 
         return {
