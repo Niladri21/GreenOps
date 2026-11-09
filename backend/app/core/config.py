@@ -11,6 +11,9 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     database_url: str
     cors_origins: list[str] = ["http://localhost:3000", "http://localhost:5173"]
+    secret_key: str
+    jwt_algorithm: str = "HS256"
+    access_token_expire_minutes: int = 60
 
 
 @lru_cache
