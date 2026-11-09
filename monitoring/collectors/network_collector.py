@@ -12,7 +12,10 @@ from typing import Any, Dict, Optional
 
 import psutil
 
-from monitoring.collectors.base import BaseCollector, safe_collector
+try:
+    from monitoring.collectors.base import BaseCollector, safe_collector
+except ImportError:
+    from collectors.base import BaseCollector, safe_collector
 
 
 class NetworkCollector(BaseCollector):

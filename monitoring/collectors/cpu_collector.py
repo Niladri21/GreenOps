@@ -1,7 +1,7 @@
 """GreenOps Monitoring CPU Metrics Collector.
 
 Extracts system-wide and per-core processor utilization, frequency, and core counts
-using psutil, returning a dictionary conforming to CPUStats.
+using psutil, conforming to the unified BaseCollector contract and CPUStats schema.
 """
 
 from __future__ import annotations
@@ -12,15 +12,24 @@ import psutil
 
 try:
     from monitoring.collectors.base import BaseCollector, safe_collector
+    from monitoring.formatters.telemetry import CPUStats, DiscoveredResource
 except ImportError:
-    from collectors.base import BaseCollector, safe_collector
+    from collectors.base import BaseCollector, safe_collector  # type: ignore[no-redef]
+    from formatters.telemetry import CPUStats, DiscoveredResource  # type: ignore[no-redef]
 
 
 class CPUCollector(BaseCollector):
-    """Collector for CPU metrics including utilization, cores, and frequency."""
+    """Collector for host CPU metrics including utilization, cores, and frequency."""
 
     def __init__(self) -> None:
-        super().__init__(name="CPUCollector")
+        """Initialize CPUCollector with CPUStats schema model and warm up sensors."""
+        super().__init__(
+            name="CPUCollector",
+            source="on_prem",
+            provider="local",
+            schema_model=CPUStats,
+        )
+        # Warm-up call so interval=None non-blocking reads are calibrated
         try:
             psutil.cpu_percent(interval=None)
             psutil.cpu_percent(interval=None, percpu=True)
@@ -28,7 +37,19 @@ class CPUCollector(BaseCollector):
             pass
 
     @safe_collector()
-    def collect(self) -> Optional[Dict[str, Any]]:
+    def collect(
+        self,
+        resource: Optional[DiscoveredResource] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """Extract CPU telemetry metrics for the local host or discovered resource.
+
+        Args:
+            resource: Optional target resource specification (defaults to local host).
+
+        Returns:
+            Optional[Dict[str, Any]]: Metrics dictionary conforming to CPUStats.
+        """
+        # Non-blocking CPU percentage (bounded between 0.0 and 100.0)
         raw_usage = psutil.cpu_percent(interval=None)
         usage_percent = float(max(0.0, min(100.0, raw_usage)))
 
@@ -38,6 +59,7 @@ class CPUCollector(BaseCollector):
         logical_cores: Optional[int] = psutil.cpu_count(logical=True)
         physical_cores: Optional[int] = psutil.cpu_count(logical=False)
 
+        # CPU Frequency (current clock speed in MHz)
         frequency_mhz: Optional[float] = None
         try:
             freq_info = psutil.cpu_freq()
@@ -46,6 +68,7 @@ class CPUCollector(BaseCollector):
         except (AttributeError, NotImplementedError, OSError, RuntimeError):
             frequency_mhz = None
 
+        # System switches and interrupts
         context_switches: Optional[int] = None
         interrupts: Optional[int] = None
         try:
@@ -65,4 +88,3 @@ class CPUCollector(BaseCollector):
             "context_switches": context_switches,
             "interrupts": interrupts,
         }
-

@@ -1,8 +1,8 @@
 """GreenOps Monitoring Collection Scheduler and Execution Engine.
 
 Orchestrates metric collection across all hardware extraction modules, manages the
-in-memory buffer, and dispatches batches directly to the primary CSVExporter for
-historical ML dataset generation, with optional HTTP fallback routing.
+in-memory buffer, and dispatches batches using two-phase commit acknowledgment to ensure
+telemetry is never silently dropped on export failures.
 """
 
 from __future__ import annotations
@@ -42,12 +42,15 @@ class CollectionEngine:
         polling_interval: Optional[int] = None,
         buffer: Optional[TelemetryBuffer] = None,
         primary_exporter: Optional[BaseExporter] = None,
+        fallback_exporter: Optional[BaseExporter] = None,
         batch_size: int = 100,
     ) -> None:
         """Initialize the collection engine with collectors and exporters.
 
-        Defaults primary_exporter to CSVExporter to eliminate localhost connection
-        errors (WinError 10061) when running standalone without an active HTTP backend.
+        In accordance with Architecture 2 reliability rules:
+        - When primary_exporter_type is 'csv', HTTPExporter is NOT initialized,
+          preventing socket allocations and WinError 10061 connection errors.
+        - When primary_exporter_type is 'http', FileExporter is paired as fallback.
         """
         self.polling_interval: int = polling_interval or settings.polling_interval_seconds
         self.batch_size: int = batch_size
@@ -59,8 +62,22 @@ class CollectionEngine:
         self.network_collector: NetworkCollector = NetworkCollector()
 
         self.buffer: TelemetryBuffer = buffer or TelemetryBuffer()
-        # Default primary exporter is CSVExporter for standalone reliability
-        self.primary_exporter: BaseExporter = primary_exporter or CSVExporter()
+
+        # Configurable exporter wiring
+        if primary_exporter is not None:
+            self.primary_exporter: BaseExporter = primary_exporter
+            self.fallback_exporter: Optional[BaseExporter] = fallback_exporter
+        elif settings.primary_exporter_type.lower() == "http":
+            logger.info("Initializing HTTPExporter as primary sink with FileExporter fallback.")
+            self.primary_exporter = HTTPExporter()
+            self.fallback_exporter = fallback_exporter or FileExporter()
+        else:
+            logger.info(
+                "Initializing CSVExporter as primary sink (%s). HTTP integration inactive.",
+                settings.csv_export_file_path,
+            )
+            self.primary_exporter = CSVExporter(filepath=settings.csv_export_file_path)
+            self.fallback_exporter = fallback_exporter
 
         self._shutdown_event: threading.Event = threading.Event()
         self.is_running: bool = False
@@ -74,12 +91,7 @@ class CollectionEngine:
         disk_data = self.disk_collector.collect()
         network_data = self.network_collector.collect()
 
-        # Resilient fallbacks: prevent dropping the harvest if a sensor is missing
-        cpu_model = (
-            CPUStats(**cpu_data)
-            if cpu_data
-            else CPUStats(usage_percent=0.0)
-        )
+        cpu_model = CPUStats(**cpu_data) if cpu_data else CPUStats(usage_percent=0.0)
         memory_model = (
             MemoryStats(**memory_data)
             if memory_data
@@ -106,36 +118,112 @@ class CollectionEngine:
                 network=network_model,
             )
             self.buffer.push(payload)
-            logger.debug("Successfully buffered telemetry payload. Queue depth: %d", len(self.buffer))
+            logger.debug("Buffered telemetry payload. Queue depth: %d", len(self.buffer))
             return payload
         except Exception as exc:
             logger.error("Failed to construct or enqueue telemetry payload: %s", exc, exc_info=True)
             return None
 
     def _transmit_cycle(self) -> None:
-        """Flush queued telemetry payloads in bounded batches and dispatch to primary exporter."""
+        """Dispatch queued telemetry records using two-phase commit acknowledgment.
+
+        Critical Invariant:
+        Records are NEVER removed from the buffer prior to confirmed export success.
+        If the primary exporter fails, the records either route to fallback or remain
+        in the buffer for the next retry interval.
+        """
         if self.buffer.is_empty:
             return
 
-        batch = self.buffer.flush(batch_size=self.batch_size)
+        # Phase 1: Peek without popping
+        batch = self.buffer.peek(batch_size=self.batch_size)
         if not batch:
             return
 
-        logger.debug("Dispatching %d telemetry records to %s", len(batch), self.primary_exporter.__class__.__name__)
-        success = self.primary_exporter.export(batch)
+        batch_count = len(batch)
+        logger.debug(
+            "Dispatching %d telemetry records to %s",
+            batch_count,
+            self.primary_exporter.__class__.__name__,
+        )
+
+        try:
+            success = self.primary_exporter.export(batch)
+        except Exception as exc:
+            logger.error(
+                "Unhandled exception in primary exporter %s: %s",
+                self.primary_exporter.__class__.__name__,
+                exc,
+                exc_info=True,
+            )
+            success = False
 
         if success:
+            # Phase 2: Acknowledge and pop only upon confirmed export
+            self.buffer.ack(batch_count)
             logger.info(
-                "Successfully exported %d telemetry records to %s",
-                len(batch),
-                getattr(self.primary_exporter, "filepath", self.primary_exporter.__class__.__name__),
-            )
-        else:
-            logger.warning(
-                "Primary export via %s failed for %d records.",
+                "Successfully exported and acknowledged %d telemetry records via %s",
+                batch_count,
                 self.primary_exporter.__class__.__name__,
-                len(batch),
             )
+            # Attempt spool backfill if a file fallback exporter is active
+            if isinstance(self.fallback_exporter, FileExporter):
+                self._attempt_spool_backfill()
+            return
+
+        logger.warning(
+            "Primary export via %s failed for %d records.",
+            self.primary_exporter.__class__.__name__,
+            batch_count,
+        )
+
+        # Tier 2: Routing to fallback exporter (if configured)
+        if self.fallback_exporter is not None:
+            logger.info(
+                "Attempting fallback export of %d records via %s",
+                batch_count,
+                self.fallback_exporter.__class__.__name__,
+            )
+            try:
+                fallback_success = self.fallback_exporter.export(batch)
+            except Exception as exc:
+                logger.error("Fallback exporter failed: %s", exc, exc_info=True)
+                fallback_success = False
+
+            if fallback_success:
+                self.buffer.ack(batch_count)
+                logger.info(
+                    "Persisted and acknowledged %d records via fallback exporter %s",
+                    batch_count,
+                    self.fallback_exporter.__class__.__name__,
+                )
+                return
+
+        # Both primary and fallback failed: records remain in buffer for next cycle
+        logger.warning(
+            "Export unacknowledged. %d records retained at head of buffer for retry. Queue depth: %d",
+            batch_count,
+            len(self.buffer),
+        )
+
+    def _attempt_spool_backfill(self) -> None:
+        """Atomically read and transmit previously spooled offline files in FIFO order."""
+        if not isinstance(self.fallback_exporter, FileExporter):
+            return
+
+        try:
+            spool_files = self.fallback_exporter.list_spool_files()
+            for file_path in spool_files:
+                records = self.fallback_exporter.read_spool_file(file_path)
+                if records:
+                    if self.primary_exporter.export(records):
+                        self.fallback_exporter.delete_spool_file(file_path)
+                        logger.info("Backfilled and deleted offline spool file: %s", file_path.name)
+                    else:
+                        logger.warning("Backfill aborted; primary exporter unreachable.")
+                        break
+        except Exception as exc:
+            logger.debug("Spool backfill attempt encountered error: %s", exc)
 
     def run(self) -> None:
         """Execute the continuous, drift-compensated collection and dispatch loop."""
@@ -160,19 +248,21 @@ class CollectionEngine:
             elapsed = time.monotonic() - cycle_start
             sleep_duration = max(2.0, self.polling_interval - elapsed)
 
-            logger.debug(
-                "Collection cycle latency: %.3fs. Sleeping for %.3fs",
-                elapsed,
-                sleep_duration,
-            )
-
             # Responsive shutdown wait
             if self._shutdown_event.wait(timeout=sleep_duration):
                 break
 
-        # Flush any lingering telemetry records during shutdown
+        # Final queue flush upon shutdown
         logger.info("CollectionEngine shutdown signal recognized. Performing final queue flush...")
         self._transmit_cycle()
+
+        # Resource cleanup
+        if hasattr(self.primary_exporter, "close") and callable(self.primary_exporter.close):
+            try:
+                self.primary_exporter.close()
+            except Exception as exc:
+                logger.error("Error closing primary exporter: %s", exc)
+
         self.is_running = False
         logger.info("GreenOps CollectionEngine halted cleanly.")
 
