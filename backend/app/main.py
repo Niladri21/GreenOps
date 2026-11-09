@@ -6,7 +6,7 @@ from app.api.routers import health
 from app.core.config import get_settings
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import setup_logging
-
+from app.api.routers import auth, health
 
 def create_app() -> FastAPI:
     settings = get_settings()
@@ -26,6 +26,8 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+    app.include_router(health.router, prefix="/api")
+    app.include_router(auth.router, prefix="/api")
 
     register_exception_handlers(app)
     app.include_router(health.router, prefix="/api")

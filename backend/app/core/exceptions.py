@@ -31,7 +31,14 @@ class ConflictError(AppError):
 class ModelUnavailableError(AppError):
     def __init__(self, model_name: str):
         super().__init__("MODEL_UNAVAILABLE", f"Model '{model_name}' is not available", 503)
+class UnauthorizedError(AppError):
+    def __init__(self, message: str = "Not authenticated"):
+        super().__init__("UNAUTHORIZED", message, 401)
 
+
+class ForbiddenError(AppError):
+    def __init__(self, message: str = "You do not have permission"):
+        super().__init__("FORBIDDEN", message, 403)
 
 def _error(status_code: int, code: str, message: str, details=None) -> JSONResponse:
     return JSONResponse(
