@@ -1,22 +1,167 @@
-"""GreenOps Monitoring Telemetry Schemas and Formatters.
+"""GreenOps Monitoring Telemetry Schemas, Discovery Models, and Collector Results.
 
-Defines strict Pydantic v2 models for CPU, Memory, Disk, and Network metrics,
-along with a master payload model featuring UTC timestamps, physical boundary
-validations, and a flat dictionary serializer for Pandas/CSV ingestion.
+Defines strict Pydantic v2 models for:
+1. Multi-source Resource Discovery (DiscoveredResource)
+2. Standardized Collector Results (CollectorResult, CollectorErrorRecord, CollectorErrorCategory)
+3. Hardware-specific metric payloads (CPUStats, MemoryStats, DiskStats, NetworkStats)
+4. Master host telemetry aggregation (SystemTelemetryPayload)
 """
 
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from enum import Enum
 from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
 
+class CollectorErrorCategory(str, Enum):
+    """Standardized error categories for all GreenOps collectors."""
+
+    DISCOVERY_ERROR = "DISCOVERY_ERROR"
+    COLLECTION_ERROR = "COLLECTION_ERROR"
+    VALIDATION_ERROR = "VALIDATION_ERROR"
+    RESOURCE_UNAVAILABLE = "RESOURCE_UNAVAILABLE"
+    AUTHENTICATION_ERROR = "AUTHENTICATION_ERROR"
+    PERMISSION_ERROR = "PERMISSION_ERROR"
+    CONNECTION_ERROR = "CONNECTION_ERROR"
+    TIMEOUT_ERROR = "TIMEOUT_ERROR"
+    CONFIGURATION_ERROR = "CONFIGURATION_ERROR"
+
+
+class CollectorErrorRecord(BaseModel):
+    """Structured error record capturing individual resource failures without halting batches."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    error_code: CollectorErrorCategory = Field(
+        ...,
+        description="Standardized error category classification.",
+    )
+    collector_name: str = Field(
+        ...,
+        min_length=1,
+        description="Name of the reporting collector.",
+    )
+    resource_id: Optional[str] = Field(
+        default=None,
+        description="Identifier of the specific resource that encountered the error, if known.",
+    )
+    message: str = Field(
+        ...,
+        min_length=1,
+        description="Sanitized diagnostic message (must never expose raw credentials).",
+    )
+    retryable: bool = Field(
+        default=False,
+        description="Whether this fault is expected to resolve upon immediate or subsequent retry.",
+    )
+    timestamp: datetime = Field(
+        default_factory=lambda: datetime.now(timezone.utc),
+        description="UTC timestamp when the error occurred.",
+    )
+
+
+class DiscoveredResource(BaseModel):
+    """Standardized representation of an infrastructure monitoring target."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    resource_id: str = Field(
+        ...,
+        min_length=1,
+        description="Canonical identifier (persistent UUID for on-prem; provider ID like 'i-xxx' for AWS).",
+    )
+    resource_type: str = Field(
+        ...,
+        min_length=1,
+        description="Resource type classification (e.g. 'physical_server', 'virtual_machine', 'ec2_instance').",
+    )
+    source: str = Field(
+        ...,
+        min_length=1,
+        description="Infrastructure tier (e.g. 'on_prem', 'cloud').",
+    )
+    provider: str = Field(
+        ...,
+        min_length=1,
+        description="Underlying platform provider (e.g. 'local', 'aws', 'azure', 'gcp').",
+    )
+    resource_name: str = Field(
+        ...,
+        min_length=1,
+        description="Human-readable resource label or hostname.",
+    )
+    hostname: Optional[str] = Field(
+        default=None,
+        description="Network hostname where applicable (must not be used as AWS primary identity).",
+    )
+    region: Optional[str] = Field(
+        default=None,
+        description="Geographic region or availability zone where applicable (e.g. 'ap-south-1').",
+    )
+    operating_system: Optional[str] = Field(
+        default=None,
+        description="Operating system family where applicable (e.g. 'windows', 'linux').",
+    )
+    metadata: Dict[str, Any] = Field(
+        default_factory=dict,
+        description="Arbitrary provider-specific metadata (e.g. instance_type, tags, hypervisor).",
+    )
+
+
+class CollectorResult(BaseModel):
+    """Standardized envelope emitted by every GreenOps collector execution."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    collector_name: str = Field(
+        ...,
+        min_length=1,
+        description="Name of the reporting collector.",
+    )
+    source: str = Field(
+        ...,
+        min_length=1,
+        description="Infrastructure tier (e.g. 'on_prem', 'cloud').",
+    )
+    provider: str = Field(
+        ...,
+        min_length=1,
+        description="Underlying platform provider (e.g. 'local', 'aws').",
+    )
+    resource_id: str = Field(
+        ...,
+        min_length=1,
+        description="Canonical identifier of the monitored resource.",
+    )
+    collected_at: datetime = Field(
+        default_factory=lambda: datetime.now(timezone.utc),
+        description="UTC timestamp when metric extraction occurred.",
+    )
+    status: str = Field(
+        ...,
+        description="Collection status outcome: 'success', 'partial', or 'error'.",
+    )
+    metrics: Dict[str, Any] = Field(
+        default_factory=dict,
+        description="Schema-validated hardware or cloud metrics dictionary.",
+    )
+    errors: List[CollectorErrorRecord] = Field(
+        default_factory=list,
+        description="List of resource-level errors or sensor absence records.",
+    )
+
+    def to_json(self, indent: Optional[int] = None) -> str:
+        """Serialize collector result into an ISO-8601 compliant JSON string."""
+        return self.model_dump_json(indent=indent)
+
+
 class CPUStats(BaseModel):
     """Host CPU utilization and execution characteristics."""
 
-    model_config = ConfigDict(frozen=True, extra="ignore")
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
     usage_percent: float = Field(
         ...,
@@ -58,7 +203,7 @@ class CPUStats(BaseModel):
 class MemoryStats(BaseModel):
     """Host physical and virtual memory distribution."""
 
-    model_config = ConfigDict(frozen=True, extra="ignore")
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
     total_bytes: int = Field(
         ...,
@@ -81,28 +226,28 @@ class MemoryStats(BaseModel):
         le=100.0,
         description="Calculated RAM utilization percentage.",
     )
-    swap_total_bytes: int = Field(
-        default=0,
+    swap_total_bytes: Optional[int] = Field(
+        default=None,
         ge=0,
-        description="Total virtual swap memory configured in bytes.",
+        description="Total virtual swap memory configured in bytes (None if unavailable).",
     )
-    swap_used_bytes: int = Field(
-        default=0,
+    swap_used_bytes: Optional[int] = Field(
+        default=None,
         ge=0,
-        description="Active virtual swap space in use in bytes.",
+        description="Active virtual swap space in use in bytes (None if unavailable).",
     )
-    swap_percent: float = Field(
-        default=0.0,
+    swap_percent: Optional[float] = Field(
+        default=None,
         ge=0.0,
         le=100.0,
-        description="Calculated swap memory utilization percentage.",
+        description="Calculated swap memory utilization percentage (None if unavailable).",
     )
 
 
 class DiskStats(BaseModel):
     """Storage space capacity and storage I/O metrics."""
 
-    model_config = ConfigDict(frozen=True, extra="ignore")
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
     total_bytes: int = Field(
         ...,
@@ -154,7 +299,7 @@ class DiskStats(BaseModel):
 class NetworkStats(BaseModel):
     """Network interface throughput and error rates."""
 
-    model_config = ConfigDict(frozen=True, extra="ignore")
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
     bytes_sent: int = Field(
         ...,
@@ -211,7 +356,7 @@ class NetworkStats(BaseModel):
 class SystemTelemetryPayload(BaseModel):
     """Unified telemetry packet encapsulating full host state at a specific instant."""
 
-    model_config = ConfigDict(frozen=True, extra="ignore")
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
     server_id: str = Field(
         ...,
@@ -245,14 +390,7 @@ class SystemTelemetryPayload(BaseModel):
         return self.timestamp_utc
 
     def to_json(self, indent: Optional[int] = None) -> str:
-        """Serialize payload into an ISO-8601 compliant JSON string.
-
-        Args:
-            indent: Optional whitespace indentation for pretty printing.
-
-        Returns:
-            str: JSON representation of the telemetry payload.
-        """
+        """Serialize payload into an ISO-8601 compliant JSON string."""
         return self.model_dump_json(indent=indent)
 
     def to_flat_dict(self) -> Dict[str, Any]:
@@ -305,4 +443,3 @@ class SystemTelemetryPayload(BaseModel):
             "network_drop_out": self.network.drop_out,
         }
         return flat_map
-

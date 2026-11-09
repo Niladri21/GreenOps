@@ -1,6 +1,8 @@
 # GreenOps Infrastructure Monitoring Agent
 
-An enterprise-grade, resilient telemetry agent built in Python for collecting, buffering, and dispatching real-time host infrastructure metrics (CPU, RAM, Disk, and Network). Designed as the foundational telemetry provider for the GreenOps energy estimation, carbon tracking, and optimization recommendation engines.
+An enterprise-grade, resilient infrastructure monitoring system built in Python for discovering, extracting, validating, buffering, and dispatching real-time telemetry across heterogeneous infrastructure sources (on-premises physical machines, Windows servers, Linux servers, and AWS cloud instances).
+
+Designed as the foundational telemetry provider for the GreenOps energy estimation, carbon tracking, machine learning forecasting, and optimization recommendation engines.
 
 ---
 
@@ -11,125 +13,153 @@ The monitoring agent follows a decoupled, resilient architecture (**Architecture
 ```
 monitoring/
 ├── config/                  # Settings and persistent host UUID management
-│   └── settings.py
+│   └── settings.py          # pydantic-settings environment configuration
 ├── formatters/              # Pydantic v2 schemas and validation models
-│   └── telemetry.py
-├── collectors/              # Hardware extraction via abstract base classes
-│   ├── base.py              # Resilient error-handling wrapper and BaseCollector
+│   └── telemetry.py         # Base contracts (DiscoveredResource, CollectorResult, TelemetryPayload)
+├── collectors/              # Unified collection layer via abstract base classes
+│   ├── __init__.py          # Subpackage exports
+│   ├── base.py              # BaseCollector contract and safe_collector decorator
 │   ├── cpu_collector.py     # Utilization, frequency, context switches, cores
 │   ├── memory_collector.py  # RAM and swap allocation and percentages
 │   ├── disk_collector.py    # Primary mount capacity and disk I/O metrics
-│   └── network_collector.py # Stateful throughput (bps), packets, drops, errors
-├── engine/                  # Scheduling and state management
+│   ├── network_collector.py # Stateful throughput (bps), packets, drops, errors
+│   ├── aws_collector.py     # AWS EC2 discovery & CloudWatch telemetry
+│   └── registry.py          # CollectorRegistry thread-safe orchestration
+├── engine/                  # Scheduling, buffering, and time-series preprocessing
 │   ├── buffer.py            # Thread-safe ring buffer with backpressure eviction
-│   └── scheduler.py         # Drift-compensated collection and dispatch coordinator
+│   ├── scheduler.py         # Two-phase commit collection and dispatch coordinator
+│   └── preprocessor.py      # ML time-series preprocessor (leakage-free rolling/lags)
 ├── exporters/               # Delivery pipeline
 │   ├── base.py              # Abstract BaseExporter
 │   ├── http_exporter.py     # Primary HTTP ingestion with exponential backoff
-│   └── file_exporter.py     # Local JSON Lines spooler for offline fallback
-├── tests/                   # Pytest test suite with mocked hardware sensors
+│   ├── file_exporter.py     # Local JSON Lines spooler for offline fallback
+│   └── csv_exporter.py      # Standalone historical CSV export sink
+├── tests/                   # 48-test automated pytest verification suite
+│   ├── test_base_and_registry.py # Base contracts, AWS collector, and registry tests
+│   ├── test_collectors.py        # Hardware extractors with mocked psutil
+│   ├── test_engine.py            # Ring buffer operations and FIFO limits
+│   ├── test_formatters.py        # Pydantic v2 strict schema validations
+│   ├── test_preprocessor.py      # Time-series ML feature engineering tests
+│   └── test_reliability.py       # Two-phase commit buffer retention tests
 ├── systemd/                 # Linux daemon service configurations
 │   └── greenops-agent.service
 ├── requirements.txt         # Module dependencies
 └── main.py                  # Daemon entry point with graceful signal teardown
 ```
 
-### Key Technical Capabilities
+---
 
-1. **Persistent Machine Identity**: Generates a deterministic UUIDv5 derived from hardware signatures (`node`, `machine`, `processor`, `os`), cached in `.server_id` to prevent identifier drift across reboots.
-2. **Defensive Extraction**: All metric collectors inherit from `BaseCollector` and utilize the `@safe_collector` decorator to catch `psutil.Error`, `PermissionError`, or missing virtual filesystem interfaces without crashing the daemon.
-3. **Stateful Throughput**: `NetworkCollector` tracks temporal byte deltas across collection intervals to compute real-time transmission and reception throughput (`tx_throughput_bps` and `rx_throughput_bps`), with protections against negative deltas (counter wrap or interface reset).
-4. **Drift-Compensated Polling**: `CollectionEngine` computes harvest and dispatch execution latency, adjusting sleep intervals to maintain precise sample intervals.
-5. **Two-Tier Resilient Delivery**:
-   - Primary: `HTTPExporter` sends JSON batches to the backend API using `requests.Session` with `urllib3` exponential retries for transient HTTP errors (500, 502, 503, 504).
-   - Fallback: On network outage, `FileExporter` writes batches to local timestamped `.jsonl` files in `monitoring/data/fallback/` and automatically backfills them once upstream connectivity returns.
+## Unified Collector Architecture
+
+Every GreenOps collector inherits from `BaseCollector` ([monitoring/collectors/base.py](file:///d:/GreenOps/GreenOps/monitoring/collectors/base.py)) and adheres to a standardized lifecycle:
+
+```
+[ discover() ]  ──>  [ collect(resource) ]  ──>  [ validate(metrics) ]  ──>  [ CollectorResult ]
+```
+
+### Standard Interface Contract
+
+1. **`discover() -> List[DiscoveredResource]`**:
+   - Discovers available monitoring resources.
+   - For on-premises systems, resolves deterministic UUIDv5 machine identification.
+   - For cloud systems (e.g. AWS), queries infrastructure provider APIs (e.g. EC2 `DescribeInstances`).
+   - Returns a list of standardized `DiscoveredResource` records.
+
+2. **`collect(resource: Optional[DiscoveredResource] = None) -> Union[CollectorResult, Optional[Dict[str, Any]]]`**:
+   - Extracts hardware or cloud metrics for the target resource.
+   - Dual-mode compatible: supports both the unified runner and legacy direct harvest cycles.
+   - Never fabricates missing metrics (preserves `None` when counters are unavailable).
+
+3. **`validate(metrics: Dict[str, Any], resource_id: Optional[str]) -> Tuple[Dict, List[CollectorErrorRecord]]`**:
+   - Validates metrics against the bound Pydantic `schema_model`.
+   - Traps validation failures into structured `CollectorErrorRecord` objects (`error_code=VALIDATION_ERROR`).
+
+4. **`run() -> List[CollectorResult]`**:
+   - Coordinates discovery, collection, and validation.
+   - **Per-Resource Fault Isolation**: A failure in one resource produces an error record (`COLLECTION_ERROR`) and never halts the execution of other resources.
 
 ---
 
-## Environment Variables
+## Discovered Resource Model
 
-All settings can be configured via environment variables prefixed with `GREENOPS_`:
+All monitoring resources are represented using the `DiscoveredResource` schema:
 
-| Environment Variable | Default | Description |
-| :--- | :--- | :--- |
-| `GREENOPS_POLLING_INTERVAL_SECONDS` | `60` | Telemetry polling cadence in seconds. |
-| `GREENOPS_BUFFER_MAX_SIZE` | `1000` | In-memory ring buffer capacity before oldest-record eviction. |
-| `GREENOPS_BACKEND_API_URL` | `http://localhost:8000/api/v1/telemetry` | Target HTTP endpoint for telemetry ingestion. |
-| `GREENOPS_BACKEND_API_KEY` | `None` | Optional Bearer authorization token for API ingestion. |
-| `GREENOPS_FALLBACK_EXPORT_DIR` | `monitoring/data/fallback` | Directory for offline `.jsonl` fallback spooling. |
+```json
+{
+  "resource_id": "i-0123456789abcdef0",
+  "resource_type": "ec2_instance",
+  "source": "cloud",
+  "provider": "aws",
+  "resource_name": "greenops-production-worker",
+  "hostname": "ip-10-0-1-5.ap-south-1.compute.internal",
+  "region": "ap-south-1",
+  "operating_system": "linux",
+  "metadata": {
+    "instance_type": "t3.medium",
+    "state": "running",
+    "availability_zone": "ap-south-1a",
+    "tags": {
+      "Environment": "production"
+    }
+  }
+}
+```
 
 ---
 
-## Setup & Virtual Environment Activation
+## Collector Registry
 
-### Windows (PowerShell)
+The `CollectorRegistry` ([monitoring/collectors/registry.py](file:///d:/GreenOps/GreenOps/monitoring/collectors/registry.py)) enables dynamic registration and management of collectors without altering the core `CollectionEngine`:
+
+```python
+from monitoring.collectors.registry import CollectorRegistry
+from monitoring.collectors.cpu_collector import CPUCollector
+from monitoring.collectors.aws_collector import AWSCollector
+
+registry = CollectorRegistry()
+registry.register(CPUCollector(), enabled=True)
+registry.register(AWSCollector(region_name="ap-south-1"), enabled=True)
+
+# Run batch collection across all active collectors
+results = registry.run_all()
+```
+
+### Key Registry Guarantees:
+- **Thread Safety**: All state changes and lookups are guarded by `threading.Lock()`.
+- **Fault Isolation**: Unhandled exceptions in any collector are converted to error envelopes, ensuring other collectors run to completion.
+- **Factory Helper**: `CollectorRegistry.create_default(include_aws=False)` generates standard production pipelines out-of-the-box.
+
+---
+
+## Time-Series ML Preprocessing
+
+The `TelemetryMLPreprocessor` ([monitoring/engine/preprocessor.py](file:///d:/GreenOps/GreenOps/monitoring/engine/preprocessor.py)) prepares raw telemetry for machine learning forecasting models:
+
+- **Zero Future Data Leakage**: All rolling statistics (`cpu_util_roll_5m`, `memory_util_roll_15m`) strictly face the past (`center=False`).
+- **Multi-Server Isolation**: Lag features ($t-1, t-2$) and rolling windows are partitioned strictly by `server_id`.
+- **Physical Boundary Enforcement**: Masks invalid percentages ($<0.0$ or $>100.0$) and negative counters as `np.nan`.
+- **Provenance Retention**: Retains original telemetry columns alongside engineered features.
+
+---
+
+## Running the Automated Test Suite
+
+The test suite consists of **48 automated tests** covering collectors, schemas, engine, reliability, and registry:
+
 ```powershell
-# 1. Create virtual environment
-uv venv venv --python 3.11 --seed
-# Or standard Python: py -3.11 -m venv venv
-
-# 2. Activate virtual environment
-.\venv\Scripts\Activate.ps1
-
-# 3. Install dependencies
-uv pip install -r monitoring/requirements.txt
+# Windows PowerShell
+.\venv\Scripts\python.exe -m pytest monitoring/tests/ -v
 ```
 
-### Linux / macOS (Bash)
 ```bash
-# 1. Create virtual environment
-python3 -m venv venv
-
-# 2. Activate virtual environment
-source venv/bin/activate
-
-# 3. Install dependencies
-pip install -r monitoring/requirements.txt
-```
-
----
-
-## How to Run
-
-### 1. Manual Execution
-Run the daemon entry point from the project root:
-```bash
-python -m monitoring.main
-# or
-python monitoring/main.py
-```
-
-To stop gracefully, press `Ctrl + C` (`SIGINT`). The agent catches the signal, drains remaining buffered telemetry, and closes network connections cleanly.
-
-### 2. Single Diagnostic Harvest
-Test extraction and print the live JSON payload:
-```bash
-python -c "from monitoring.engine.scheduler import CollectionEngine; engine = CollectionEngine(); print(engine._harvest_cycle().to_json(indent=2))"
-```
-
-### 3. Running the Test Suite
-Execute unit tests with mocked hardware sensors:
-```bash
+# Linux / macOS
 pytest monitoring/tests/ -v
 ```
 
----
-
-## Production Deployment (Linux Systemd)
-
-To install and run the GreenOps Monitoring Agent as a systemd background service on Linux:
-
-```bash
-# 1. Copy service configuration to systemd directory
-sudo cp monitoring/systemd/greenops-agent.service /etc/systemd/system/
-
-# 2. Reload systemd daemon
-sudo systemctl daemon-reload
-
-# 3. Enable and start the agent service
-sudo systemctl enable --now greenops-agent
-
-# 4. Inspect agent logs and status
-sudo systemctl status greenops-agent
-sudo journalctl -u greenops-agent -f
-```
+### Test Breakdown:
+- `test_base_and_registry.py` (15 tests): BaseCollector lifecycle, AWS EC2 discovery, CloudWatch queries, and registry fault isolation.
+- `test_collectors.py` (7 tests): psutil CPU, Memory, Disk, and Network hardware extraction.
+- `test_engine.py` (4 tests): In-memory ring buffer FIFO eviction and batch limits.
+- `test_formatters.py` (11 tests): Pydantic v2 strict validations and unknown field rejection (`extra="forbid"`).
+- `test_preprocessor.py` (6 tests): Time-series ML data hygiene and leakage prevention.
+- `test_reliability.py` (5 tests): Two-phase commit delivery, zero data loss on export failure, and graceful shutdown flushing.

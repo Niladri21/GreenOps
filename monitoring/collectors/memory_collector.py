@@ -1,7 +1,8 @@
 """GreenOps Monitoring Memory Metrics Collector.
 
 Extracts physical RAM and virtual swap memory allocations, utilization,
-and capacity using psutil, returning a dictionary conforming to MemoryStats.
+and capacity using psutil, conforming to the unified BaseCollector contract
+and MemoryStats schema.
 """
 
 from __future__ import annotations
@@ -12,27 +13,49 @@ import psutil
 
 try:
     from monitoring.collectors.base import BaseCollector, safe_collector
+    from monitoring.formatters.telemetry import DiscoveredResource, MemoryStats
 except ImportError:
-    from collectors.base import BaseCollector, safe_collector
+    from collectors.base import BaseCollector, safe_collector  # type: ignore[no-redef]
+    from formatters.telemetry import DiscoveredResource, MemoryStats  # type: ignore[no-redef]
 
 
 class MemoryCollector(BaseCollector):
-    """Collector for system memory and swap statistics."""
+    """Collector for host memory and swap statistics."""
 
     def __init__(self) -> None:
-        super().__init__(name="MemoryCollector")
+        """Initialize MemoryCollector with MemoryStats schema model."""
+        super().__init__(
+            name="MemoryCollector",
+            source="on_prem",
+            provider="local",
+            schema_model=MemoryStats,
+        )
 
     @safe_collector()
-    def collect(self) -> Optional[Dict[str, Any]]:
+    def collect(
+        self,
+        resource: Optional[DiscoveredResource] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """Extract memory telemetry metrics for the local host or discovered resource.
+
+        Args:
+            resource: Optional target resource specification (defaults to local host).
+
+        Returns:
+            Optional[Dict[str, Any]]: Metrics dictionary conforming to MemoryStats.
+        """
+        # Virtual physical RAM
         vmem = psutil.virtual_memory()
         total_bytes = int(max(0, vmem.total))
         available_bytes = int(max(0, vmem.available))
         used_bytes = int(max(0, vmem.used))
         usage_percent = float(max(0.0, min(100.0, vmem.percent)))
 
-        swap_total_bytes = 0
-        swap_used_bytes = 0
-        swap_percent = 0.0
+        # Swap memory: preserve None when unavailable/unqueryable rather than fabricating 0
+        swap_total_bytes: Optional[int] = None
+        swap_used_bytes: Optional[int] = None
+        swap_percent: Optional[float] = None
+
         try:
             swap = psutil.swap_memory()
             if swap:
@@ -51,4 +74,3 @@ class MemoryCollector(BaseCollector):
             "swap_used_bytes": swap_used_bytes,
             "swap_percent": swap_percent,
         }
-

@@ -41,7 +41,17 @@ class Settings(BaseSettings):
         description="Maximum telemetry payloads allowed in memory buffer before eviction.",
     )
 
-    # Ingestion Backend Target
+    # Exporter Selection & Persistence Configuration
+    primary_exporter_type: str = Field(
+        default="csv",
+        description="Primary telemetry export sink: 'csv' (standalone mode) or 'http' (centralized backend).",
+    )
+    csv_export_file_path: Path = Field(
+        default=_MONITORING_ROOT / "data" / "historical_telemetry.csv",
+        description="Destination path for incremental CSV telemetry exports.",
+    )
+
+    # Ingestion Backend Target (Inactive when primary_exporter_type is 'csv')
     backend_api_url: str = Field(
         default="http://localhost:8000/api/v1/telemetry",
         description="Target HTTP ingestion endpoint URL for telemetry ingestion.",
