@@ -1,0 +1,21 @@
+@import "tailwindcss";
+
+@theme {
+  --color-brand-bg: #080d19;
+  --color-brand-secondary: #101827;
+  --color-brand-card: #141f30;
+  --color-brand-accent: #22c55e;
+  --color-brand-accent-secondary: #38bdf8;
+  --color-brand-warning: #f59e0b;
+  --color-brand-critical: #ef4444;
+  --color-brand-text: #f8fafc;
+  --color-brand-text-muted: #94a3b8;
+}
+
+body {
+  background-color: #080d19;
+  color: #f8fafc;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+  margin: 0;
+  min-height: 100vh;
+}
