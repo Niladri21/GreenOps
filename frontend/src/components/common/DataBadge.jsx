@@ -16,3 +16,4 @@ export default function DataBadge({ type = DATA_CLASSIFICATION.SIMULATED, size =
     </span>
   )
 }
+

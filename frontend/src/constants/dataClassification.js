@@ -37,3 +37,4 @@ export const CLASSIFICATION_CONFIG = {
     description: 'Synthetic demonstration data (backend integration pending)',
   },
 }
+

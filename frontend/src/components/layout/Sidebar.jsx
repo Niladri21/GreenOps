@@ -74,3 +74,4 @@ export default function Sidebar({ activeTab, onSelectTab }) {
     </aside>
   )
 }
+
