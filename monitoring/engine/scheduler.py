@@ -8,6 +8,9 @@ telemetry is never silently dropped on export failures.
 from __future__ import annotations
 
 import logging
+import platform
+import socket
+import sys
 import threading
 import time
 from datetime import datetime, timezone
@@ -15,6 +18,7 @@ from typing import Optional
 
 from monitoring.collectors.cpu_collector import CPUCollector
 from monitoring.collectors.disk_collector import DiskCollector
+from monitoring.collectors.hardware_collector import HardwareCollector
 from monitoring.collectors.memory_collector import MemoryCollector
 from monitoring.collectors.network_collector import NetworkCollector
 from monitoring.config.settings import settings
@@ -26,6 +30,7 @@ from monitoring.exporters.http_exporter import HTTPExporter
 from monitoring.formatters.telemetry import (
     CPUStats,
     DiskStats,
+    HardwareStats,
     MemoryStats,
     NetworkStats,
     SystemTelemetryPayload,
@@ -52,14 +57,30 @@ class CollectionEngine:
           preventing socket allocations and WinError 10061 connection errors.
         - When primary_exporter_type is 'http', FileExporter is paired as fallback.
         """
-        self.polling_interval: int = polling_interval or settings.polling_interval_seconds
+        self.polling_interval: int = (
+            polling_interval
+            or getattr(settings, "monitoring_interval", None)
+            or settings.polling_interval_seconds
+        )
         self.batch_size: int = batch_size
-        self.server_id: str = settings.get_or_create_server_id()
+        self.server_id: str = (
+            getattr(settings, "server_id", None) or settings.get_or_create_server_id()
+        )
+        self.hostname: str = socket.gethostname().strip() or platform.node().strip() or "localhost"
+        self.os_family: str = "windows" if sys.platform.startswith("win") else "linux"
 
+        # Initialize hardware metric collectors
         self.cpu_collector: CPUCollector = CPUCollector()
         self.memory_collector: MemoryCollector = MemoryCollector()
-        self.disk_collector: DiskCollector = DiskCollector()
-        self.network_collector: NetworkCollector = NetworkCollector()
+        self.disk_collector: DiskCollector = DiskCollector(
+            excluded_mounts=getattr(settings, "disk_excluded_mountpoints", None)
+        )
+        self.network_collector: NetworkCollector = NetworkCollector(
+            excluded_interfaces=getattr(settings, "network_excluded_interfaces", None)
+        )
+        self.hardware_collector: HardwareCollector = HardwareCollector(
+            refresh_interval_seconds=getattr(settings, "hardware_refresh_interval", 3600)
+        )
 
         self.buffer: TelemetryBuffer = buffer or TelemetryBuffer()
 
@@ -83,42 +104,103 @@ class CollectionEngine:
         self.is_running: bool = False
 
     def _harvest_cycle(self) -> Optional[SystemTelemetryPayload]:
-        """Harvest metrics from all collectors with safe fallbacks for missing sensors."""
+        """Harvest metrics from all collectors with safe fallbacks for missing sensors.
+
+        Adheres strictly to the Zero Synthetic Fabrication invariant:
+        When a collector fails or is disabled, its corresponding sub-model is set to None
+        rather than fabricating misleading 0.0 or 0-byte readings.
+        """
+        if not getattr(settings, "collection_enabled", True):
+            logger.debug("Collection disabled via configuration. Skipping harvest.")
+            return None
+
         logger.debug("Starting telemetry harvest cycle for server_id=%s", self.server_id)
 
-        cpu_data = self.cpu_collector.collect()
-        memory_data = self.memory_collector.collect()
-        disk_data = self.disk_collector.collect()
-        network_data = self.network_collector.collect()
+        # 4. CPU metrics
+        cpu_data = (
+            self.cpu_collector.collect()
+            if getattr(settings, "collect_cpu", True)
+            else None
+        )
+        # 5. Memory metrics
+        memory_data = (
+            self.memory_collector.collect()
+            if getattr(settings, "collect_memory", True)
+            else None
+        )
+        # 6. Disk metrics
+        disk_data = (
+            self.disk_collector.collect()
+            if getattr(settings, "collect_disk", True)
+            else None
+        )
+        # 7. Network metrics
+        network_data = (
+            self.network_collector.collect()
+            if getattr(settings, "collect_network", True)
+            else None
+        )
+        # 8. Cached hardware metadata
+        hardware_data = (
+            self.hardware_collector.collect()
+            if getattr(settings, "collect_hardware", True)
+            else None
+        )
 
-        cpu_model = CPUStats(**cpu_data) if cpu_data else CPUStats(usage_percent=0.0)
-        memory_model = (
-            MemoryStats(**memory_data)
-            if memory_data
-            else MemoryStats(total_bytes=0, available_bytes=0, used_bytes=0, usage_percent=0.0)
-        )
-        disk_model = (
-            DiskStats(**disk_data)
-            if disk_data
-            else DiskStats(total_bytes=0, used_bytes=0, free_bytes=0, usage_percent=0.0)
-        )
-        network_model = (
-            NetworkStats(**network_data)
-            if network_data
-            else NetworkStats(bytes_sent=0, bytes_recv=0)
-        )
+        # Build models safely without fabricating synthetic zeroes
+        cpu_model: Optional[CPUStats] = None
+        if cpu_data:
+            try:
+                cpu_model = CPUStats(**cpu_data)
+            except Exception as exc:
+                logger.warning("CPU model validation failure: %s", exc)
+
+        memory_model: Optional[MemoryStats] = None
+        if memory_data:
+            try:
+                memory_model = MemoryStats(**memory_data)
+            except Exception as exc:
+                logger.warning("Memory model validation failure: %s", exc)
+
+        disk_model: Optional[DiskStats] = None
+        if disk_data:
+            try:
+                disk_model = DiskStats(**disk_data)
+            except Exception as exc:
+                logger.warning("Disk model validation failure: %s", exc)
+
+        network_model: Optional[NetworkStats] = None
+        if network_data:
+            try:
+                network_model = NetworkStats(**network_data)
+            except Exception as exc:
+                logger.warning("Network model validation failure: %s", exc)
+
+        hardware_model: Optional[HardwareStats] = None
+        if hardware_data:
+            try:
+                hardware_model = HardwareStats(**hardware_data)
+            except Exception as exc:
+                logger.warning("Hardware model validation failure: %s", exc)
 
         try:
+            # 9 & 10. Build unified telemetry sample with provenance & validate
             payload = SystemTelemetryPayload(
                 server_id=self.server_id,
                 timestamp_utc=datetime.now(timezone.utc),
+                hostname=self.hostname,
+                operating_system=self.os_family,
+                collection_interval_seconds=self.polling_interval,
+                source="on_prem",
                 cpu=cpu_model,
                 memory=memory_model,
                 disk=disk_model,
                 network=network_model,
+                hardware=hardware_model,
             )
+            # 11. Send sample to buffer
             self.buffer.push(payload)
-            logger.debug("Buffered telemetry payload. Queue depth: %d", len(self.buffer))
+            logger.debug("Buffered telemetry payload (sample_id=%s). Queue depth: %d", payload.sample_id, len(self.buffer))
             return payload
         except Exception as exc:
             logger.error("Failed to construct or enqueue telemetry payload: %s", exc, exc_info=True)
@@ -179,54 +261,56 @@ class CollectionEngine:
 
         # Tier 2: Routing to fallback exporter (if configured)
         if self.fallback_exporter is not None:
-            logger.info(
-                "Attempting fallback export of %d records via %s",
-                batch_count,
-                self.fallback_exporter.__class__.__name__,
-            )
             try:
                 fallback_success = self.fallback_exporter.export(batch)
-            except Exception as exc:
-                logger.error("Fallback exporter failed: %s", exc, exc_info=True)
-                fallback_success = False
-
-            if fallback_success:
-                self.buffer.ack(batch_count)
-                logger.info(
-                    "Persisted and acknowledged %d records via fallback exporter %s",
-                    batch_count,
+                if fallback_success:
+                    self.buffer.ack(batch_count)
+                    logger.info(
+                        "Fallback export succeeded via %s for %d records; buffer acknowledged.",
+                        self.fallback_exporter.__class__.__name__,
+                        batch_count,
+                    )
+                    return
+                else:
+                    logger.error(
+                        "Fallback export via %s also failed for %d records.",
+                        self.fallback_exporter.__class__.__name__,
+                        batch_count,
+                    )
+            except Exception as fb_exc:
+                logger.error(
+                    "Unhandled exception in fallback exporter %s: %s",
                     self.fallback_exporter.__class__.__name__,
+                    fb_exc,
+                    exc_info=True,
                 )
-                return
 
-        # Both primary and fallback failed: records remain in buffer for next cycle
-        logger.warning(
-            "Export unacknowledged. %d records retained at head of buffer for retry. Queue depth: %d",
+        # Invariant Preserved: Records remain buffered for retry on the next interval
+        logger.info(
+            "Retaining %d unacknowledged telemetry records in memory buffer for next delivery retry.",
             batch_count,
-            len(self.buffer),
         )
 
     def _attempt_spool_backfill(self) -> None:
-        """Atomically read and transmit previously spooled offline files in FIFO order."""
+        """Read and drain offline spool files back into the primary exporter."""
         if not isinstance(self.fallback_exporter, FileExporter):
             return
 
         try:
-            spool_files = self.fallback_exporter.list_spool_files()
-            for file_path in spool_files:
-                records = self.fallback_exporter.read_spool_file(file_path)
-                if records:
-                    if self.primary_exporter.export(records):
-                        self.fallback_exporter.delete_spool_file(file_path)
-                        logger.info("Backfilled and deleted offline spool file: %s", file_path.name)
-                    else:
-                        logger.warning("Backfill aborted; primary exporter unreachable.")
-                        break
+            spooled_batches = self.fallback_exporter.read_spooled_records(batch_size=self.batch_size)
+            if not spooled_batches:
+                return
+
+            logger.info("Found %d spooled records from offline periods. Attempting backfill...", len(spooled_batches))
+            success = self.primary_exporter.export(spooled_batches)
+            if success:
+                self.fallback_exporter.purge_acknowledged_spool()
+                logger.info("Successfully drained and backfilled %d spooled records.", len(spooled_batches))
         except Exception as exc:
-            logger.debug("Spool backfill attempt encountered error: %s", exc)
+            logger.warning("Spool backfill attempt encountered error: %s", exc)
 
     def run(self) -> None:
-        """Execute the continuous, drift-compensated collection and dispatch loop."""
+        """Execute the primary time-drift-compensated polling and delivery loop."""
         self.is_running = True
         logger.info(
             "GreenOps CollectionEngine started (server_id=%s, polling_interval=%ds, exporter=%s)",

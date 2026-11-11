@@ -96,6 +96,10 @@ class AWSEC2Stats(BaseModel):
         ge=0.0,
         description="Maximum status check failure score (0.0 = passed, 1.0 = failed).",
     )
+    observed_at: Optional[datetime] = Field(
+        default=None,
+        description="Observation timestamp from the latest CloudWatch metric datapoint.",
+    )
 
 
 class AWSCollector(BaseCollector):
@@ -258,7 +262,7 @@ class AWSCollector(BaseCollector):
 
         return discovered
 
-    def _query_metric_average(
+    def _query_metric_datapoint(
         self,
         cloudwatch: Any,
         instance_id: str,
@@ -266,8 +270,8 @@ class AWSCollector(BaseCollector):
         namespace: str = "AWS/EC2",
         period: int = 300,
         stat: str = "Average",
-    ) -> Optional[float]:
-        """Helper to fetch a single CloudWatch statistic for an EC2 instance."""
+    ) -> Tuple[Optional[float], Optional[datetime]]:
+        """Helper to fetch a single CloudWatch statistic and its observation timestamp."""
         end_time = datetime.now(timezone.utc)
         start_time = end_time - timedelta(minutes=10)
 
@@ -283,13 +287,16 @@ class AWSCollector(BaseCollector):
             )
             datapoints = res.get("Datapoints", [])
             if not datapoints:
-                return None
+                return None, None
 
             # Sort datapoints to pick the latest observation
             datapoints.sort(key=lambda d: d.get("Timestamp", datetime.min))
             latest = datapoints[-1]
             val = latest.get(stat)
-            return float(val) if val is not None else None
+            ts = latest.get("Timestamp")
+            if ts is not None and isinstance(ts, datetime) and ts.tzinfo is None:
+                ts = ts.replace(tzinfo=timezone.utc)
+            return (float(val) if val is not None else None), ts
         except Exception as exc:
             self.logger.debug(
                 "Metric query failed for %s/%s: %s",
@@ -297,7 +304,27 @@ class AWSCollector(BaseCollector):
                 metric_name,
                 exc,
             )
-            return None
+            return None, None
+
+    def _query_metric_average(
+        self,
+        cloudwatch: Any,
+        instance_id: str,
+        metric_name: str,
+        namespace: str = "AWS/EC2",
+        period: int = 300,
+        stat: str = "Average",
+    ) -> Optional[float]:
+        """Helper to fetch a single CloudWatch statistic for an EC2 instance."""
+        val, _ = self._query_metric_datapoint(
+            cloudwatch=cloudwatch,
+            instance_id=instance_id,
+            metric_name=metric_name,
+            namespace=namespace,
+            period=period,
+            stat=stat,
+        )
+        return val
 
     @safe_collector()
     def collect(
@@ -322,35 +349,54 @@ class AWSCollector(BaseCollector):
             return None
 
         instance_id = resource.resource_id
+        timestamps: List[datetime] = []
 
-        # Query standard EC2 CloudWatch metrics
-        raw_cpu = self._query_metric_average(
+        # Query standard EC2 CloudWatch metrics with timestamp extraction
+        raw_cpu, cpu_ts = self._query_metric_datapoint(
             cw, instance_id, "CPUUtilization", stat="Average"
         )
         cpu_util = float(max(0.0, min(100.0, raw_cpu))) if raw_cpu is not None else None
+        if cpu_ts:
+            timestamps.append(cpu_ts)
 
-        net_in = self._query_metric_average(cw, instance_id, "NetworkIn", stat="Sum")
+        net_in, net_in_ts = self._query_metric_datapoint(cw, instance_id, "NetworkIn", stat="Sum")
         net_in = float(max(0.0, net_in)) if net_in is not None else None
+        if net_in_ts:
+            timestamps.append(net_in_ts)
 
-        net_out = self._query_metric_average(cw, instance_id, "NetworkOut", stat="Sum")
+        net_out, net_out_ts = self._query_metric_datapoint(cw, instance_id, "NetworkOut", stat="Sum")
         net_out = float(max(0.0, net_out)) if net_out is not None else None
+        if net_out_ts:
+            timestamps.append(net_out_ts)
 
-        disk_read = self._query_metric_average(cw, instance_id, "DiskReadBytes", stat="Sum")
+        disk_read, disk_r_ts = self._query_metric_datapoint(cw, instance_id, "DiskReadBytes", stat="Sum")
         disk_read = float(max(0.0, disk_read)) if disk_read is not None else None
+        if disk_r_ts:
+            timestamps.append(disk_r_ts)
 
-        disk_write = self._query_metric_average(cw, instance_id, "DiskWriteBytes", stat="Sum")
+        disk_write, disk_w_ts = self._query_metric_datapoint(cw, instance_id, "DiskWriteBytes", stat="Sum")
         disk_write = float(max(0.0, disk_write)) if disk_write is not None else None
+        if disk_w_ts:
+            timestamps.append(disk_w_ts)
 
-        disk_read_ops = self._query_metric_average(cw, instance_id, "DiskReadOps", stat="Sum")
+        disk_read_ops, r_ops_ts = self._query_metric_datapoint(cw, instance_id, "DiskReadOps", stat="Sum")
         disk_read_ops = float(max(0.0, disk_read_ops)) if disk_read_ops is not None else None
+        if r_ops_ts:
+            timestamps.append(r_ops_ts)
 
-        disk_write_ops = self._query_metric_average(cw, instance_id, "DiskWriteOps", stat="Sum")
+        disk_write_ops, w_ops_ts = self._query_metric_datapoint(cw, instance_id, "DiskWriteOps", stat="Sum")
         disk_write_ops = float(max(0.0, disk_write_ops)) if disk_write_ops is not None else None
+        if w_ops_ts:
+            timestamps.append(w_ops_ts)
 
-        status_failed = self._query_metric_average(
+        status_failed, status_ts = self._query_metric_datapoint(
             cw, instance_id, "StatusCheckFailed", stat="Maximum"
         )
         status_failed = float(max(0.0, status_failed)) if status_failed is not None else None
+        if status_ts:
+            timestamps.append(status_ts)
+
+        latest_observed = max(timestamps) if timestamps else None
 
         return {
             "cpu_utilization_percent": cpu_util,
@@ -361,5 +407,6 @@ class AWSCollector(BaseCollector):
             "disk_read_ops": disk_read_ops,
             "disk_write_ops": disk_write_ops,
             "status_check_failed": status_failed,
+            "observed_at": latest_observed,
         }
 

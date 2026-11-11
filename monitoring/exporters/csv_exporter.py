@@ -69,7 +69,7 @@ class CSVExporter(BaseExporter):
         Args:
             filepath: Destination CSV file path. Defaults to settings.csv_export_file_path.
         """
-        self.filepath: Path = Path(filepath or settings.csv_export_file_path)
+        self.filepath: Path = Path(filepath or settings.effective_csv_path)
         try:
             self.filepath.parent.mkdir(parents=True, exist_ok=True)
         except OSError as exc:

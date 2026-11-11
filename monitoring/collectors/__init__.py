@@ -10,6 +10,7 @@ from monitoring.collectors.aws_collector import AWSEC2Stats, AWSCollector
 from monitoring.collectors.base import BaseCollector, safe_collector
 from monitoring.collectors.cpu_collector import CPUCollector
 from monitoring.collectors.disk_collector import DiskCollector
+from monitoring.collectors.hardware_collector import HardwareCollector
 from monitoring.collectors.memory_collector import MemoryCollector
 from monitoring.collectors.network_collector import NetworkCollector
 from monitoring.collectors.registry import CollectorRegistry, default_registry
@@ -21,6 +22,7 @@ __all__ = [
     "MemoryCollector",
     "DiskCollector",
     "NetworkCollector",
+    "HardwareCollector",
     "AWSCollector",
     "AWSEC2Stats",
     "CollectorRegistry",
