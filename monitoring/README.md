@@ -333,3 +333,32 @@ To monitor virtual machines (VMs), install the GreenOps Monitoring Agent **insid
 2. **Containerized Swap**: Inside Docker or Kubernetes containers without swap allocation, `swap_total_bytes` will safely report `None`.
 3. **NIC Link Speed**: Virtual TAP/TUN adapters or VPN interfaces frequently do not report link speed via OS sockets (`speed_mbps` defaults to `None`).
 4. **Non-Root Hardware Metadata**: On Linux systems running under unprivileged user accounts, DMI hardware tables (`/sys/class/dmi/id/*`) may be restricted; `HardwareCollector` falls back to `/proc/version` and standard POSIX system calls.
+
+---
+
+## 17. Secure Telemetry Transmission & Reliable Delivery System
+
+GreenOps provides a zero-data-loss, authenticated telemetry transmission pipeline with local bounded fallback.
+
+### 17.1 Transmission & Security Architecture
+- **Mandatory HTTPS**: In production delivery modes (`cloud` or `hybrid`), unencrypted `http://` is strictly prohibited. Unencrypted HTTP is permitted only when `GREENOPS_ALLOW_INSECURE_HTTP=true` and the host is loopback (`127.0.0.1`, `localhost`).
+- **TLS Certificate Verification**: Enforced by default (`GREENOPS_TLS_VERIFY=true`). Trusted private root CAs can be supplied via `GREENOPS_TLS_CA_BUNDLE=/path/to/ca.pem`.
+- **Authentication Strategies**:
+  - **API Key**: Sets `GREENOPS_AUTH_TYPE=api_key` and injects token via configurable header (default `X-API-Key`).
+  - **Bearer Token**: Sets `GREENOPS_AUTH_TYPE=bearer` and injects `Authorization: Bearer <token>`.
+- **Secret Redaction**: Pydantic `SecretStr` prevents tokens from leaking into representations or string dumps. `SecretRedactionFilter` scrubs credentials and Authorization headers from all application logs and exception messages.
+
+### 17.2 Network Retry & Backoff Policy
+- **Controlled Single-Layer Retry**: Directly managed in `HTTPExporter` with exponential backoff and randomized full jitter ($0.5 \times \text{delay}$ to $1.5 \times \text{delay}$).
+- **Retryable Faults**: HTTP 408, 429, 500, 502, 503, 504, connection timeouts, and DNS errors.
+- **Non-Retryable Faults**: HTTP 400, 404, 422.
+- **Authentication Suspension**: HTTP 401 and 403 halt network retries immediately, preserving pending telemetry in the local spool queue until credentials are fixed.
+- **Retry-After Compliance**: Automatically respects server-mandated rate-limiting delays from `Retry-After` headers.
+
+### 17.3 Bounded Buffering & Local Spooling
+- **In-Memory Backpressure**: `TelemetryBuffer` enforces `GREENOPS_BUFFER_MAX_SAMPLES=10000`. Supports configurable overflow policies (`reject` for strict backpressure preservation, or `evict_oldest`).
+- **Durable JSONL Spooling**: When the backend is unreachable, batches are diverted to `monitoring/data/spool/spool_YYYYMMDD_HHMMSS_<id>.jsonl`.
+- **File Size Rotation**: Spool files rotate when reaching `GREENOPS_SPOOL_MAX_FILE_BYTES=10485760` (10 MB).
+- **Storage Quota Enforcement**: Bounded by `GREENOPS_SPOOL_MAX_BYTES=536870912` (512 MB). Applies backpressure before disk exhaustion.
+- **Malformed Line Quarantine**: Corrupted records are isolated in `data/spool/quarantine/` without aborting healthy batch processing.
+- **Two-Phase Spool Recovery & Replay**: When the primary exporter succeeds, `CollectionEngine` drains pending spool files in bounded batches and purges them only upon confirmed delivery.

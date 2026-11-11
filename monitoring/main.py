@@ -1,4 +1,4 @@
-﻿"""GreenOps Infrastructure Monitoring Agent Daemon Entry Point.
+"""GreenOps Infrastructure Monitoring Agent Daemon Entry Point.
 
 Architecture 2: Enterprise Telemetry Daemon.
 Configures structured enterprise logging, registers OS signal handlers (SIGINT, SIGTERM)
@@ -32,6 +32,12 @@ logging.basicConfig(
         logging.StreamHandler(sys.stdout),
     ],
 )
+
+try:
+    from monitoring.config.security import install_global_secret_redaction
+    install_global_secret_redaction()
+except ImportError:
+    pass
 
 logger = logging.getLogger("greenops.monitoring")
 
