@@ -1,29 +1,29 @@
-# GreenOps Infrastructure Monitoring Agent
+# GreenOps Local Infrastructure Monitoring Agent
+## Production Architecture & Operational Reference Manual
 
-An enterprise-grade, resilient infrastructure monitoring system built in Python for discovering, extracting, validating, buffering, and dispatching real-time telemetry across heterogeneous infrastructure sources (on-premises physical machines, Windows servers, Linux servers, and AWS cloud instances).
-
-Designed as the foundational telemetry provider for the GreenOps energy estimation, carbon tracking, machine learning forecasting, and optimization recommendation engines.
+An enterprise-grade, resilient local infrastructure telemetry collection agent built in Python. Designed to run on bare-metal physical servers, workstations, and inside virtual machines (guest OS) to collect real-time system metrics, validate data models, buffer records in memory, and export to historical CSV or HTTP endpoints with zero data loss.
 
 ---
 
-## Architecture Overview
+## 1. Monitoring Architecture
 
-The monitoring agent follows a decoupled, resilient architecture (**Architecture 2**):
+The monitoring agent implements a decoupled, event-resilient architecture (**Architecture 2**):
 
 ```
 monitoring/
 ├── config/                  # Settings and persistent host UUID management
 │   └── settings.py          # pydantic-settings environment configuration
 ├── formatters/              # Pydantic v2 schemas and validation models
-│   └── telemetry.py         # Base contracts (DiscoveredResource, CollectorResult, TelemetryPayload)
-├── collectors/              # Unified collection layer via abstract base classes
+│   └── telemetry.py         # Telemetry contracts (CPU, Memory, Disk, Network, Hardware, Provenance)
+├── collectors/              # Extraction layer implementing BaseCollector
 │   ├── __init__.py          # Subpackage exports
 │   ├── base.py              # BaseCollector contract and safe_collector decorator
-│   ├── cpu_collector.py     # Utilization, frequency, context switches, cores
+│   ├── cpu_collector.py     # Utilization, frequency, context switches, cores, architecture
 │   ├── memory_collector.py  # RAM and swap allocation and percentages
-│   ├── disk_collector.py    # Primary mount capacity and disk I/O metrics
-│   ├── network_collector.py # Stateful throughput (bps), packets, drops, errors
-│   ├── aws_collector.py     # AWS EC2 discovery & CloudWatch telemetry
+│   ├── disk_collector.py    # Multi-partition capacity and cumulative disk I/O metrics
+│   ├── network_collector.py # Stateful per-NIC throughput (bps), packets, drops, errors
+│   ├── hardware_collector.py# Cached static hardware and system inventory
+│   ├── aws_collector.py     # Optional AWS EC2 discovery & CloudWatch telemetry
 │   └── registry.py          # CollectorRegistry thread-safe orchestration
 ├── engine/                  # Scheduling, buffering, and time-series preprocessing
 │   ├── buffer.py            # Thread-safe ring buffer with backpressure eviction
@@ -31,16 +31,17 @@ monitoring/
 │   └── preprocessor.py      # ML time-series preprocessor (leakage-free rolling/lags)
 ├── exporters/               # Delivery pipeline
 │   ├── base.py              # Abstract BaseExporter
-│   ├── http_exporter.py     # Primary HTTP ingestion with exponential backoff
+│   ├── csv_exporter.py      # Standalone historical CSV export sink (primary local)
 │   ├── file_exporter.py     # Local JSON Lines spooler for offline fallback
-│   └── csv_exporter.py      # Standalone historical CSV export sink
-├── tests/                   # 48-test automated pytest verification suite
-│   ├── test_base_and_registry.py # Base contracts, AWS collector, and registry tests
-│   ├── test_collectors.py        # Hardware extractors with mocked psutil
-│   ├── test_engine.py            # Ring buffer operations and FIFO limits
-│   ├── test_formatters.py        # Pydantic v2 strict schema validations
-│   ├── test_preprocessor.py      # Time-series ML feature engineering tests
-│   └── test_reliability.py       # Two-phase commit buffer retention tests
+│   └── http_exporter.py     # Centralized HTTP ingestion with exponential backoff
+├── tests/                   # 56-test automated pytest verification suite
+│   ├── test_local_infrastructure.py # Multi-partition, per-NIC throughput, hardware cache
+│   ├── test_base_and_registry.py   # Base contracts, AWS collector, and registry tests
+│   ├── test_collectors.py          # Hardware extractors with mocked psutil
+│   ├── test_engine.py              # Ring buffer operations and FIFO limits
+│   ├── test_formatters.py          # Pydantic v2 strict schema validations
+│   ├── test_preprocessor.py        # Time-series ML feature engineering tests
+│   └── test_reliability.py         # Two-phase commit buffer retention tests
 ├── systemd/                 # Linux daemon service configurations
 │   └── greenops-agent.service
 ├── requirements.txt         # Module dependencies
@@ -49,102 +50,249 @@ monitoring/
 
 ---
 
-## Unified Collector Architecture
+## 2. Collector Responsibilities
 
-Every GreenOps collector inherits from `BaseCollector` ([monitoring/collectors/base.py](file:///d:/GreenOps/GreenOps/monitoring/collectors/base.py)) and adheres to a standardized lifecycle:
+Every collector inherits from `BaseCollector` and implements the standard lifecycle:
+`discover()` $\rightarrow$ `collect(resource)` $\rightarrow$ `validate(metrics)` $\rightarrow$ `CollectorResult`.
 
-```
-[ discover() ]  ──>  [ collect(resource) ]  ──>  [ validate(metrics) ]  ──>  [ CollectorResult ]
-```
-
-### Standard Interface Contract
-
-1. **`discover() -> List[DiscoveredResource]`**:
-   - Discovers available monitoring resources.
-   - For on-premises systems, resolves deterministic UUIDv5 machine identification.
-   - For cloud systems (e.g. AWS), queries infrastructure provider APIs (e.g. EC2 `DescribeInstances`).
-   - Returns a list of standardized `DiscoveredResource` records.
-
-2. **`collect(resource: Optional[DiscoveredResource] = None) -> Union[CollectorResult, Optional[Dict[str, Any]]]`**:
-   - Extracts hardware or cloud metrics for the target resource.
-   - Dual-mode compatible: supports both the unified runner and legacy direct harvest cycles.
-   - Never fabricates missing metrics (preserves `None` when counters are unavailable).
-
-3. **`validate(metrics: Dict[str, Any], resource_id: Optional[str]) -> Tuple[Dict, List[CollectorErrorRecord]]`**:
-   - Validates metrics against the bound Pydantic `schema_model`.
-   - Traps validation failures into structured `CollectorErrorRecord` objects (`error_code=VALIDATION_ERROR`).
-
-4. **`run() -> List[CollectorResult]`**:
-   - Coordinates discovery, collection, and validation.
-   - **Per-Resource Fault Isolation**: A failure in one resource produces an error record (`COLLECTION_ERROR`) and never halts the execution of other resources.
+| Collector | Source Module | Primary Responsibility | Bound Schema |
+| :--- | :--- | :--- | :--- |
+| **`CPUCollector`** | `collectors/cpu_collector.py` | Non-blocking CPU percentage, per-core utilization, core topology, clock frequency, context switches, interrupts, architecture. | `CPUStats` |
+| **`MemoryCollector`** | `collectors/memory_collector.py` | Physical RAM distribution (total, used, available, percentage) and virtual swap memory. | `MemoryStats` |
+| **`DiskCollector`** | `collectors/disk_collector.py` | Multi-partition capacity discovery, volume space utilization, and cumulative storage I/O. | `DiskStats` |
+| **`NetworkCollector`** | `collectors/network_collector.py` | Per-interface packet counters, upload/download/total throughput (bps), loopback filtering, link speed. | `NetworkStats` |
+| **`HardwareCollector`** | `collectors/hardware_collector.py` | Static hardware metadata inventory (hostname, OS, processor, RAM, disk/NIC inventories, virtualization) with TTL caching. | `HardwareStats` |
+| **`AWSCollector`** | `collectors/aws_collector.py` | Cloud infrastructure monitoring (EC2 instance discovery and CloudWatch metrics). | `AWSEC2Stats` |
 
 ---
 
-## Discovered Resource Model
+## 3. Metrics Collected
 
-All monitoring resources are represented using the `DiscoveredResource` schema:
+### CPU Metrics (`CPUStats`)
+- `usage_percent`: Overall CPU utilization across all cores ($0.0 \dots 100.0\%$).
+- `per_cpu_percent`: List of individual core utilization percentages.
+- `logical_cores` & `physical_cores`: Count of threads and physical hardware cores.
+- `frequency_mhz`: Operational clock frequency in Megahertz.
+- `context_switches` & `interrupts`: Cumulative system switches and hardware interrupts since boot.
+- `architecture`: CPU instruction set (e.g. `AMD64`, `x86_64`, `aarch64`).
+
+### Memory Metrics (`MemoryStats`)
+- `total_bytes`: Total installed physical RAM in bytes.
+- `available_bytes`: RAM available for allocation without swapping in bytes.
+- `used_bytes`: Physical RAM currently occupied in bytes.
+- `usage_percent`: Overall memory utilization percentage.
+- `swap_total_bytes`, `swap_used_bytes`, `swap_percent`: Configured swap capacity and usage (strictly `None` when unconfigured).
+
+### Disk Metrics (`DiskStats` & `DiskPartitionStats`)
+- `total_bytes`, `used_bytes`, `free_bytes`, `usage_percent`: Primary volume capacity.
+- `mount_point`: Primary volume mount path (`C:\` or `/`).
+- `device` & `fstype`: Primary storage block device and filesystem format.
+- `read_bytes` & `write_bytes`: Cumulative bytes read and written to storage.
+- `read_count` & `write_count`: Total physical I/O read and write operations.
+- `partitions`: Complete list of `DiskPartitionStats` for all accessible mounted volumes.
+
+### Network Metrics (`NetworkStats` & `NetworkInterfaceStats`)
+- `bytes_sent` & `bytes_recv`: Cumulative network traffic in bytes across interfaces.
+- `tx_throughput_bps`: Aggregate outbound network throughput in bytes/second.
+- `rx_throughput_bps`: Aggregate inbound network throughput in bytes/second.
+- `total_throughput_bps`: Combined network throughput in bytes/second.
+- `packets_sent` & `packets_recv`: Total transmitted and received network packets.
+- `err_in`, `err_out`, `drop_in`, `drop_out`: Transmission errors and dropped packets.
+- `interfaces`: Complete list of `NetworkInterfaceStats` for each active network adapter.
+
+---
+
+## 4. Hardware Information Collected (`HardwareStats`)
+
+- `hostname`: Network node name.
+- `operating_system`: Platform family (`Windows`, `Linux`).
+- `os_version`: Release and kernel build version.
+- `machine_arch`: Instruction architecture (`AMD64`, `x86_64`).
+- `processor`: CPU model name or brand string.
+- `physical_cores` & `logical_cores`: Core topology.
+- `frequency_mhz`: Baseline operational clock frequency.
+- `total_memory_bytes`: Physical RAM capacity.
+- `disk_inventory`: Discovered partition paths, devices, and filesystems.
+- `network_inventory`: Monitored network adapters and IP/MAC families.
+- `virtualization`: Best-effort hypervisor detection (`wsl`, `hyper-v`, `vmware`, `virtualbox`, `kvm`).
+- `boot_time_utc`: UTC timestamp of last system boot.
+
+---
+
+## 5. Network Throughput Formulas
+
+Throughput is calculated per network interface using monotonic temporal deltas ($\Delta t = t_1 - t_0$ in seconds, queried via `time.monotonic()`):
+
+$$\text{Upload Throughput (bps)} = \frac{\text{bytes\_sent}_1 - \text{bytes\_sent}_0}{\Delta t}$$
+
+$$\text{Download Throughput (bps)} = \frac{\text{bytes\_recv}_1 - \text{bytes\_recv}_0}{\Delta t}$$
+
+$$\text{Total Throughput (bps)} = \text{Upload Throughput} + \text{Download Throughput}$$
+
+### Throughput Invariants:
+1. **Initial Measurement**: On the initial collection cycle, previous bytes are recorded as a baseline and throughput is reported as `None` (not an artificial `0.0`).
+2. **Counter Wrap / Reset Recovery**: If an interface resets or the 32/64-bit kernel counter wraps ($\Delta\text{bytes} < 0$), throughput is defaulted to `0.0` rather than allowing negative rates.
+3. **Sub-millisecond Guard**: If $\Delta t < 0.2\text{s}$, calculation is skipped to avoid division-by-zero spikes.
+4. **Units**: Always bytes per second ($\text{Bps}$).
+
+---
+
+## 6. Disk Monitoring Strategy
+
+1. **Volume Discovery**: Uses `psutil.disk_partitions(all=False)` to enumerate real, mounted filesystems.
+2. **Virtual Filesystem Filtering**: Automatically filters pseudo and temporary filesystems (`squashfs`, `tmpfs`, `devtmpfs`, `overlay`, `iso9660`, `proc`, `sysfs`).
+3. **Inaccessible Partition Isolation**: Handles permissions errors and unready drives (e.g. empty optical drive `WinError 21: The device is not ready`) without crashing the collector or failing other volumes.
+4. **Primary Volume Selection**: Automatically selects `%SystemDrive%` on Windows or `/` on Linux, while permitting configuration overrides via `mount_point` or `DISK_EXCLUDED_MOUNTPOINTS`.
+5. **Separation of Concerns**: Disk space capacity ($0.0 \dots 100.0\%$) is strictly separated from device physical I/O counters (`read_bytes`, `write_bytes`).
+
+---
+
+## 7. Telemetry Schema & Payload Structure
+
+Every sample emitted by `CollectionEngine` conforms to `SystemTelemetryPayload`:
 
 ```json
 {
-  "resource_id": "i-0123456789abcdef0",
-  "resource_type": "ec2_instance",
-  "source": "cloud",
-  "provider": "aws",
-  "resource_name": "greenops-production-worker",
-  "hostname": "ip-10-0-1-5.ap-south-1.compute.internal",
-  "region": "ap-south-1",
-  "operating_system": "linux",
-  "metadata": {
-    "instance_type": "t3.medium",
-    "state": "running",
-    "availability_zone": "ap-south-1a",
-    "tags": {
-      "Environment": "production"
-    }
+  "sample_id": "c1f72b9a-4e3a-4a7b-a0f1-0941d24328b9",
+  "server_id": "f5f77082-1d0a-5627-8b93-2cb978a31940",
+  "timestamp_utc": "2026-11-09T12:00:00.123456+00:00",
+  "hostname": "prod-server-01",
+  "operating_system": "windows",
+  "collection_interval_seconds": 60,
+  "source": "on_prem",
+  "cpu": {
+    "usage_percent": 24.5,
+    "per_cpu_percent": [22.0, 27.0],
+    "logical_cores": 8,
+    "physical_cores": 4,
+    "frequency_mhz": 2400.0,
+    "architecture": "AMD64"
+  },
+  "memory": {
+    "total_bytes": 17179869184,
+    "available_bytes": 8589934592,
+    "used_bytes": 8589934592,
+    "usage_percent": 50.0,
+    "swap_total_bytes": 4294967296,
+    "swap_used_bytes": 1073741824,
+    "swap_percent": 25.0
+  },
+  "disk": {
+    "mount_point": "C:\\",
+    "total_bytes": 512000000000,
+    "used_bytes": 256000000000,
+    "free_bytes": 256000000000,
+    "usage_percent": 50.0,
+    "read_bytes": 104857600,
+    "write_bytes": 209715200,
+    "partitions": [
+      {
+        "device": "C:\\",
+        "mount_point": "C:\\",
+        "fstype": "NTFS",
+        "total_bytes": 512000000000,
+        "used_bytes": 256000000000,
+        "free_bytes": 256000000000,
+        "usage_percent": 50.0
+      }
+    ]
+  },
+  "network": {
+    "bytes_sent": 5000000,
+    "bytes_recv": 10000000,
+    "tx_throughput_bps": 12500.0,
+    "rx_throughput_bps": 25000.0,
+    "interfaces": [
+      {
+        "interface_name": "Ethernet",
+        "bytes_sent": 5000000,
+        "bytes_recv": 10000000,
+        "tx_throughput_bps": 12500.0,
+        "rx_throughput_bps": 25000.0,
+        "is_up": true,
+        "speed_mbps": 1000
+      }
+    ]
+  },
+  "hardware": {
+    "hostname": "prod-server-01",
+    "operating_system": "Windows",
+    "machine_arch": "AMD64",
+    "processor": "Intel(R) Core(TM) i7-11800H @ 2.30GHz",
+    "total_memory_bytes": 17179869184
   }
 }
 ```
 
 ---
 
-## Collector Registry
+## 8. Sampling Interval & Time Compensation
 
-The `CollectorRegistry` ([monitoring/collectors/registry.py](file:///d:/GreenOps/GreenOps/monitoring/collectors/registry.py)) enables dynamic registration and management of collectors without altering the core `CollectionEngine`:
+- **Default Interval**: 60 seconds (configurable via `GREENOPS_POLLING_INTERVAL_SECONDS` or `GREENOPS_MONITORING_INTERVAL`).
+- **Drift Compensation**: `CollectionEngine` measures the execution duration of harvest and transmission cycles using monotonic time and adjusts sleep intervals:
+  $$\text{Sleep Duration} = \max\left(2.0, \text{polling\_interval} - \text{elapsed\_execution\_time}\right)$$
+  This maintains precise collection cadence without clock drift.
+- **Hardware Refresh TTL**: `HardwareCollector` uses a separate refresh interval (`HARDWARE_REFRESH_INTERVAL=3600`) to avoid redundant static system queries every cycle.
 
-```python
-from monitoring.collectors.registry import CollectorRegistry
-from monitoring.collectors.cpu_collector import CPUCollector
-from monitoring.collectors.aws_collector import AWSCollector
+---
 
-registry = CollectorRegistry()
-registry.register(CPUCollector(), enabled=True)
-registry.register(AWSCollector(region_name="ap-south-1"), enabled=True)
+## 9. Missing-Value Behaviour (Zero Synthetic Fabrication)
 
-# Run batch collection across all active collectors
-results = registry.run_all()
+GreenOps strictly enforces the **Zero Synthetic Fabrication** invariant:
+1. **Sensor Absence**: If a sensor or counter is not present (e.g. unconfigured swap memory in containers, unqueryable CPU clock speed on VMs), the field is preserved as `None` or `null`.
+2. **Never Convert None to 0**: Missing values are **never** converted to `0` or `0.0`. A CPU usage of `0.0%` means completely idle; a missing CPU measurement is `null` (or `np.nan` in pandas).
+3. **Collector Failure**: If a collector throws an unhandled exception, `CollectionEngine` sets that specific sub-model to `None` and records a diagnostic warning, continuing the cycle for all remaining collectors.
+
+---
+
+## 10. Windows Installation
+
+```powershell
+# 1. Open PowerShell in D:\GreenOps\GreenOps\
+# 2. Activate Python 3.11 virtual environment
+.\venv\Scripts\Activate.ps1
+
+# 3. Verify installed dependencies
+.\venv\Scripts\python.exe -m pip install -r monitoring/requirements.txt
 ```
 
-### Key Registry Guarantees:
-- **Thread Safety**: All state changes and lookups are guarded by `threading.Lock()`.
-- **Fault Isolation**: Unhandled exceptions in any collector are converted to error envelopes, ensuring other collectors run to completion.
-- **Factory Helper**: `CollectorRegistry.create_default(include_aws=False)` generates standard production pipelines out-of-the-box.
+---
+
+## 11. Linux Installation
+
+```bash
+# 1. Clone repository and navigate to root
+cd GreenOps/
+
+# 2. Create and activate virtual environment
+python3.11 -m venv venv
+source venv/bin/activate
+
+# 3. Install dependencies
+pip install -r monitoring/requirements.txt
+```
 
 ---
 
-## Time-Series ML Preprocessing
+## 12. Starting the Daemon
 
-The `TelemetryMLPreprocessor` ([monitoring/engine/preprocessor.py](file:///d:/GreenOps/GreenOps/monitoring/engine/preprocessor.py)) prepares raw telemetry for machine learning forecasting models:
+### Manual Execution (Foreground)
+```powershell
+# Windows PowerShell
+.\venv\Scripts\python.exe monitoring/main.py
 
-- **Zero Future Data Leakage**: All rolling statistics (`cpu_util_roll_5m`, `memory_util_roll_15m`) strictly face the past (`center=False`).
-- **Multi-Server Isolation**: Lag features ($t-1, t-2$) and rolling windows are partitioned strictly by `server_id`.
-- **Physical Boundary Enforcement**: Masks invalid percentages ($<0.0$ or $>100.0$) and negative counters as `np.nan`.
-- **Provenance Retention**: Retains original telemetry columns alongside engineered features.
+# Linux / macOS
+python monitoring/main.py
+```
+
+### Graceful Teardown
+Press `Ctrl + C` (`SIGINT`) or issue `SIGTERM`. The agent catches the signal, performs a final two-phase flush of buffered records to persistent storage, closes file handles, and halts safely.
 
 ---
 
-## Running the Automated Test Suite
+## 13. Running Automated Tests
 
-The test suite consists of **48 automated tests** covering collectors, schemas, engine, reliability, and registry:
+Run the full automated test suite (**56 tests**):
 
 ```powershell
 # Windows PowerShell
@@ -152,14 +300,36 @@ The test suite consists of **48 automated tests** covering collectors, schemas, 
 ```
 
 ```bash
-# Linux / macOS
+# Linux
 pytest monitoring/tests/ -v
 ```
 
-### Test Breakdown:
-- `test_base_and_registry.py` (15 tests): BaseCollector lifecycle, AWS EC2 discovery, CloudWatch queries, and registry fault isolation.
-- `test_collectors.py` (7 tests): psutil CPU, Memory, Disk, and Network hardware extraction.
-- `test_engine.py` (4 tests): In-memory ring buffer FIFO eviction and batch limits.
-- `test_formatters.py` (11 tests): Pydantic v2 strict validations and unknown field rejection (`extra="forbid"`).
-- `test_preprocessor.py` (6 tests): Time-series ML data hygiene and leakage prevention.
-- `test_reliability.py` (5 tests): Two-phase commit delivery, zero data loss on export failure, and graceful shutdown flushing.
+---
+
+## 14. CSV Output Location & Format
+
+- **Default Destination**: `monitoring/data/historical_telemetry.csv`
+- **Configurable Override**: Set `GREENOPS_CSV_OUTPUT_PATH=data/exports/greenops_metrics.csv`.
+- **Format**: Flat 34-column CSV schema with standard RFC-4180 escaping, atomic directory creation, and automatic headers.
+
+---
+
+## 15. Deploying Agents Inside Virtual Machines
+
+To monitor virtual machines (VMs), install the GreenOps Monitoring Agent **inside the guest operating system**:
+1. Install Python 3.11+ inside the guest OS (Windows Server, Ubuntu, RHEL, Debian).
+2. Deploy the `GreenOps/monitoring/` package inside the guest.
+3. Configure `GREENOPS_PRIMARY_EXPORTER_TYPE=csv` (for local standalone logging) or `http` (to ship to central backend).
+4. Run as a background service:
+   - **Linux VM**: Use the provided `monitoring/systemd/greenops-agent.service`.
+   - **Windows VM**: Configure Windows Task Scheduler or Windows Service wrapper (NSSM).
+5. The agent will automatically detect guest virtualization metadata (`virtualization: "kvm"`, `"vmware"`, `"hyper-v"`) and report accurate guest-level CPU, RAM, disk, and network utilization.
+
+---
+
+## 16. Current Platform Limitations
+
+1. **Linux Virtual Filesystems**: Special filesystems like `debugfs` or NFS network shares may exhibit latency when queried with `disk_partitions(all=True)`. The collector uses `all=False` to safely query local physical storage only.
+2. **Containerized Swap**: Inside Docker or Kubernetes containers without swap allocation, `swap_total_bytes` will safely report `None`.
+3. **NIC Link Speed**: Virtual TAP/TUN adapters or VPN interfaces frequently do not report link speed via OS sockets (`speed_mbps` defaults to `None`).
+4. **Non-Root Hardware Metadata**: On Linux systems running under unprivileged user accounts, DMI hardware tables (`/sys/class/dmi/id/*`) may be restricted; `HardwareCollector` falls back to `/proc/version` and standard POSIX system calls.

@@ -1,11 +1,13 @@
 """GreenOps Monitoring CPU Metrics Collector.
 
-Extracts system-wide and per-core processor utilization, frequency, and core counts
-using psutil, conforming to the unified BaseCollector contract and CPUStats schema.
+Extracts system-wide and per-core processor utilization, frequency, core counts,
+and instruction set architecture using psutil and platform, conforming to the
+unified BaseCollector contract and CPUStats schema.
 """
 
 from __future__ import annotations
 
+import platform
 from typing import Any, Dict, List, Optional
 
 import psutil
@@ -19,20 +21,25 @@ except ImportError:
 
 
 class CPUCollector(BaseCollector):
-    """Collector for host CPU metrics including utilization, cores, and frequency."""
+    """Collector for host CPU metrics including utilization, cores, frequency, and architecture."""
 
     def __init__(self) -> None:
-        """Initialize CPUCollector with CPUStats schema model and warm up sensors."""
+        """Initialize CPUCollector with CPUStats schema model, warm up sensors, and resolve architecture."""
         super().__init__(
             name="CPUCollector",
             source="on_prem",
             provider="local",
             schema_model=CPUStats,
         )
-        # Warm-up call so interval=None non-blocking reads are calibrated
+        self.architecture: Optional[str] = platform.machine() or None
+        self._initialized: bool = False
+
+        # Warm-up call so interval=None non-blocking reads are properly calibrated
+        # against a prior system CPU times baseline without blocking the scheduler.
         try:
             psutil.cpu_percent(interval=None)
             psutil.cpu_percent(interval=None, percpu=True)
+            self._initialized = True
         except (psutil.Error, OSError, PermissionError, RuntimeError):
             pass
 
@@ -87,4 +94,5 @@ class CPUCollector(BaseCollector):
             "frequency_mhz": frequency_mhz,
             "context_switches": context_switches,
             "interrupts": interrupts,
+            "architecture": self.architecture,
         }
