@@ -34,7 +34,7 @@ monitoring/
 │   ├── csv_exporter.py      # Standalone historical CSV export sink (primary local)
 │   ├── file_exporter.py     # Local JSON Lines spooler for offline fallback
 │   └── http_exporter.py     # Centralized HTTP ingestion with exponential backoff
-├── tests/                   # 56-test automated pytest verification suite
+├── tests/                   # 160-test automated pytest verification suite
 │   ├── test_local_infrastructure.py # Multi-partition, per-NIC throughput, hardware cache
 │   ├── test_base_and_registry.py   # Base contracts, AWS collector, and registry tests
 │   ├── test_collectors.py          # Hardware extractors with mocked psutil

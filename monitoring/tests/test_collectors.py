@@ -73,6 +73,39 @@ class TestCPUCollector:
 
         assert data is None
 
+    @patch("psutil.cpu_percent")
+    def test_cpu_collector_first_sample_calibration_and_nonblocking(
+        self, mock_percent: MagicMock
+    ) -> None:
+        """Verify initial immediate collection calibrates with 0.1s window and subsequent collections are non-blocking."""
+        mock_percent.side_effect = [
+            0.0,
+            [0.0],  # Init warm-up
+            22.5,  # First collect overall
+            [22.5],  # First collect per-core
+            15.0,  # Second collect overall
+            [15.0],  # Second collect per-core
+        ]
+
+        collector = CPUCollector()
+        # First immediate collect uses interval=0.1 to avoid uninitialized zero
+        data1 = collector.collect()
+        assert data1 is not None
+        assert data1["usage_percent"] == 22.5
+
+        # Inspect calls for first collect: call args should have interval=0.1
+        # Calls 0, 1: init (interval=None)
+        # Calls 2, 3: first collect (interval=0.1)
+        assert mock_percent.call_args_list[2].kwargs.get("interval") == 0.1
+        assert mock_percent.call_args_list[3].kwargs.get("interval") == 0.1
+
+        # Second collect uses non-blocking interval=None
+        data2 = collector.collect()
+        assert data2 is not None
+        assert data2["usage_percent"] == 15.0
+        assert mock_percent.call_args_list[4].kwargs.get("interval") is None
+        assert mock_percent.call_args_list[5].kwargs.get("interval") is None
+
 
 class TestMemoryCollector:
     """Test suite for memory metrics extraction."""

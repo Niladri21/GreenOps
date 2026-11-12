@@ -8,6 +8,7 @@ unified BaseCollector contract and CPUStats schema.
 from __future__ import annotations
 
 import platform
+import time
 from typing import Any, Dict, List, Optional
 
 import psutil
@@ -33,6 +34,8 @@ class CPUCollector(BaseCollector):
         )
         self.architecture: Optional[str] = platform.machine() or None
         self._initialized: bool = False
+        self._last_sample_time: float = time.monotonic()
+        self._first_collect: bool = True
 
         # Warm-up call so interval=None non-blocking reads are properly calibrated
         # against a prior system CPU times baseline without blocking the scheduler.
@@ -56,11 +59,20 @@ class CPUCollector(BaseCollector):
         Returns:
             Optional[Dict[str, Any]]: Metrics dictionary conforming to CPUStats.
         """
-        # Non-blocking CPU percentage (bounded between 0.0 and 100.0)
-        raw_usage = psutil.cpu_percent(interval=None)
+        now = time.monotonic()
+        elapsed = now - self._last_sample_time
+        # Calibrate initial measurement if collected within < 100ms of initialization
+        # so an uninitialized baseline is never recorded as a genuine zero reading.
+        # Scheduled cycles (e.g. 60s) remain completely non-blocking (interval=None).
+        sample_interval = 0.1 if (self._first_collect and elapsed < 0.1) else None
+        self._first_collect = False
+        self._last_sample_time = now
+
+        # CPU percentage (bounded between 0.0 and 100.0)
+        raw_usage = psutil.cpu_percent(interval=sample_interval)
         usage_percent = float(max(0.0, min(100.0, raw_usage)))
 
-        raw_per_cpu: List[float] = psutil.cpu_percent(interval=None, percpu=True)
+        raw_per_cpu: List[float] = psutil.cpu_percent(interval=sample_interval, percpu=True)
         per_cpu_percent = [float(max(0.0, min(100.0, p))) for p in raw_per_cpu]
 
         logical_cores: Optional[int] = psutil.cpu_count(logical=True)
