@@ -179,3 +179,83 @@ class TestTelemetryMLPreprocessor:
             assert featured.iloc[0]["cpu_util_roll_5m"] == 45.0
             # Empty fields must be parsed as NaN, not empty strings or 0
             assert np.isnan(featured.iloc[0]["memory_swap_percent"])
+
+    def test_from_telemetry_batch_in_memory_ingestion(self) -> None:
+        """Verify preprocessor ingests in-memory telemetry batches directly without CSV."""
+        from datetime import datetime, timezone
+        from monitoring.formatters.telemetry import (
+            CommonTelemetryPayload,
+            CPUStats,
+            DiskStats,
+            MemoryStats,
+            MetricQuality,
+            MetricQualityStatus,
+            NetworkStats,
+            SystemTelemetryPayload,
+        )
+
+        now = datetime.now(timezone.utc)
+        payload1 = SystemTelemetryPayload(
+            server_id="node-batch-01",
+            timestamp_utc=now,
+            cpu=CPUStats(usage_percent=25.0),
+            memory=MemoryStats(total_bytes=1000, used_bytes=500, available_bytes=500, usage_percent=50.0),
+            disk=DiskStats(total_bytes=1000, used_bytes=500, free_bytes=500, usage_percent=50.0),
+            network=NetworkStats(bytes_sent=100, bytes_recv=200),
+        )
+        payload2 = CommonTelemetryPayload(
+            resource_id="node-batch-02",
+            timestamp=now,
+            metrics={"cpu_utilization_percent": 75.0, "memory_utilization_percent": 80.0},
+            quality={"cpu_utilization_percent": MetricQuality(status=MetricQualityStatus.VALID)},
+        )
+
+        preprocessor = TelemetryMLPreprocessor.from_telemetry_batch([payload1, payload2])
+        assert len(preprocessor.df) == 2
+
+        featured = preprocessor.engineer_features()
+        assert len(featured) == 2
+        assert "server_id" in featured.columns or "resource_id" in featured.columns
+
+    def test_rolling_min_max_calculations(self, multi_server_df: pd.DataFrame) -> None:
+        """Verify rolling min and max calculations are computed past-only."""
+        preprocessor = TelemetryMLPreprocessor(df=multi_server_df)
+        featured = preprocessor.engineer_features(rolling_windows=[2], include_min_max=True)
+
+        srv1 = featured[featured["server_id"] == "srv-01"].reset_index(drop=True)
+        # srv-01: row 0 cpu=10.0, row 1 cpu=20.0
+        assert "cpu_util_min_2m" in srv1.columns
+        assert "cpu_util_max_2m" in srv1.columns
+        assert srv1.iloc[1]["cpu_util_min_2m"] == 10.0
+        assert srv1.iloc[1]["cpu_util_max_2m"] == 20.0
+
+    def test_impute_missing_forward_fill_bounded(self) -> None:
+        """Verify forward-fill imputation respects max_stale_steps per server."""
+        records = [
+            {"server_id": "srv-01", "timestamp_utc": "2026-11-08T08:00:00Z", "cpu_usage_percent": 50.0},
+            {"server_id": "srv-01", "timestamp_utc": "2026-11-08T08:01:00Z", "cpu_usage_percent": np.nan},
+            {"server_id": "srv-01", "timestamp_utc": "2026-11-08T08:02:00Z", "cpu_usage_percent": np.nan},
+            {"server_id": "srv-01", "timestamp_utc": "2026-11-08T08:03:00Z", "cpu_usage_percent": np.nan},  # 3rd consecutive
+        ]
+        preprocessor = TelemetryMLPreprocessor(df=pd.DataFrame(records))
+        imputed = preprocessor.impute_missing(strategy="forward_fill", max_stale_steps=2)
+
+        # Row 1 and 2 should be forward-filled (step 1 and 2)
+        assert imputed.iloc[1]["cpu_usage_percent"] == 50.0
+        assert imputed.iloc[2]["cpu_usage_percent"] == 50.0
+        # Row 3 (3rd step) must remain NaN because max_stale_steps=2
+        assert np.isnan(imputed.iloc[3]["cpu_usage_percent"])
+
+    def test_impute_missing_mask_strategy(self) -> None:
+        """Verify mask strategy generates boolean indicator columns."""
+        records = [
+            {"server_id": "srv-01", "timestamp_utc": "2026-11-08T08:00:00Z", "cpu_usage_percent": 50.0},
+            {"server_id": "srv-01", "timestamp_utc": "2026-11-08T08:01:00Z", "cpu_usage_percent": np.nan},
+        ]
+        preprocessor = TelemetryMLPreprocessor(df=pd.DataFrame(records))
+        imputed = preprocessor.impute_missing(strategy="mask")
+
+        assert "cpu_usage_percent_is_missing" in imputed.columns
+        assert imputed.iloc[0]["cpu_usage_percent_is_missing"] == 0
+        assert imputed.iloc[1]["cpu_usage_percent_is_missing"] == 1
+

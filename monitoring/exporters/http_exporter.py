@@ -20,7 +20,11 @@ from requests.adapters import HTTPAdapter
 
 from monitoring.config.settings import settings
 from monitoring.exporters.base import BaseExporter
-from monitoring.formatters.telemetry import NormalizedTelemetry, SystemTelemetryPayload
+from monitoring.formatters.telemetry import (
+    CommonTelemetryPayload,
+    NormalizedTelemetry,
+    SystemTelemetryPayload,
+)
 
 logger = logging.getLogger("greenops.monitoring.exporters.http")
 
@@ -242,7 +246,7 @@ class HTTPExporter(BaseExporter):
 
     def export(
         self,
-        batch: Sequence[Union[SystemTelemetryPayload, NormalizedTelemetry]],
+        batch: Sequence[Union[SystemTelemetryPayload, NormalizedTelemetry, CommonTelemetryPayload]],
     ) -> bool:
         """Transmit a batch of telemetry payloads over authenticated HTTPS with retries.
 
@@ -260,7 +264,7 @@ class HTTPExporter(BaseExporter):
 
     def export_batch(
         self,
-        batch: Sequence[Union[SystemTelemetryPayload, NormalizedTelemetry]],
+        batch: Sequence[Union[SystemTelemetryPayload, NormalizedTelemetry, CommonTelemetryPayload]],
     ) -> BatchDeliveryResult:
         """Detailed batch transmission executing retry loops and idempotency parsing."""
         if not batch:
