@@ -12,7 +12,7 @@ Scientific Limitation:
 
 import json
 import math
-from typing import Any, Dict, Mapping, Optional, Union
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Union
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -85,7 +85,9 @@ class EnergyEstimationResult(BaseModel):
     energy_kwh: float = Field(
         ..., description="Estimated electrical energy consumption in kWh."
     )
-    duration_hours: Union[int, float] = Field(..., description="Measurement duration in hours.")
+    duration_hours: Union[int, float] = Field(
+        ..., description="Measurement duration in hours."
+    )
     calculation_method: str = Field(
         default=CALCULATION_METHOD_LINEAR_CPU,
         description="Identifier of the estimation methodology used.",
@@ -100,6 +102,44 @@ class EnergyEstimationResult(BaseModel):
             "Always True for model-based estimates; distinguishes estimates "
             "from physical hardware power measurements."
         ),
+    )
+
+    def to_dict(self) -> Dict[str, Any]:
+        """Return a standard JSON-serializable dictionary representation."""
+        return self.model_dump()
+
+
+class FleetEnergyEstimationResult(BaseModel):
+    """Aggregated energy estimation output across multiple servers."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    server_count: int = Field(..., description="Number of servers evaluated.")
+    total_estimated_power_watts: float = Field(
+        ..., description="Sum of estimated average server power draw in watts."
+    )
+    average_power_watts: float = Field(
+        ..., description="Mean estimated power draw per server in watts."
+    )
+    total_energy_kwh: float = Field(
+        ..., description="Total estimated electrical energy consumption in kWh."
+    )
+    average_cpu_usage: float = Field(
+        ..., description="Average CPU utilization percentage across evaluated servers."
+    )
+    servers: List[Dict[str, Any]] = Field(
+        ..., description="Per-server energy estimation results."
+    )
+    assumptions: List[str] = Field(
+        ..., description="Explicit modeling assumptions applied during estimation."
+    )
+    calculation_method: str = Field(
+        default=CALCULATION_METHOD_LINEAR_CPU,
+        description="Identifier of the estimation methodology used.",
+    )
+    is_estimated: bool = Field(
+        default=True,
+        description="Always True; distinguishes estimates from physical power meter telemetry.",
     )
 
     def to_dict(self) -> Dict[str, Any]:
@@ -280,6 +320,7 @@ def estimate_energy(
     max_power_watts: Any = None,
     duration_hours: Any = None,
     server_type: Optional[str] = None,
+    fallback_server_type: Optional[str] = None,
     data_source: str = "simulated",
     custom_profiles: Optional[Dict[str, HardwarePowerProfile]] = None,
 ) -> Dict[str, Any]:
@@ -287,18 +328,20 @@ def estimate_energy(
 
     Supports both direct dictionary payloads (matching the JSON specification) and
     explicit keyword arguments, as well as optional hardware profile lookup via
-    `server_type`.
+    `server_type` (or `hardware_profile`) and safe fallback via `fallback_server_type`.
 
     Args:
         payload: Optional mapping containing input fields:
             `server_id`, `cpu_usage`, `idle_power_watts`, `max_power_watts`,
-            `duration_hours`, and optionally `server_type` or `data_source`.
+            `duration_hours`, and optionally `server_type`/`hardware_profile` or `data_source`.
         server_id: Server identifier (if not provided in payload).
         cpu_usage: CPU utilization percentage 0-100 (if not provided in payload).
         idle_power_watts: Idle power in watts (optional if `server_type` is given).
         max_power_watts: Max power in watts (optional if `server_type` is given).
         duration_hours: Measurement duration in hours.
         server_type: Optional hardware profile name to supply default idle/max power.
+        fallback_server_type: Optional fallback hardware profile name used only when
+            `idle_power_watts`, `max_power_watts`, and `server_type` are all omitted.
         data_source: Source label for input data (defaults to "simulated").
         custom_profiles: Optional dictionary of custom HardwarePowerProfile definitions.
 
@@ -324,14 +367,23 @@ def estimate_energy(
         server_id = payload.get("server_id", server_id)
         cpu_usage = payload.get("cpu_usage", cpu_usage)
         idle_power_watts = payload.get("idle_power_watts", idle_power_watts)
-        max_power_watts = payload.get("max_power_watts", max_power_watts)
+        max_power_watts = payload.get(
+            "max_power_watts", payload.get("peak_power_watts", max_power_watts)
+        )
         duration_hours = payload.get("duration_hours", duration_hours)
-        server_type = payload.get("server_type", server_type)
+        server_type = payload.get(
+            "server_type", payload.get("hardware_profile", server_type)
+        )
         data_source = payload.get("data_source", data_source)
 
-    if server_type is not None and (idle_power_watts is None or max_power_watts is None):
+    effective_profile_name = server_type or fallback_server_type
+    if effective_profile_name is not None and (
+        idle_power_watts is None or max_power_watts is None
+    ):
         try:
-            profile = get_hardware_profile(server_type, custom_profiles=custom_profiles)
+            profile = get_hardware_profile(
+                effective_profile_name, custom_profiles=custom_profiles
+            )
         except (KeyError, ValueError) as exc:
             raise EnergyEstimationError(str(exc)) from exc
 
@@ -352,13 +404,112 @@ def estimate_energy(
     return result.to_dict()
 
 
+def estimate_fleet_energy(
+    servers: Iterable[Mapping[str, Any]],
+    *,
+    default_duration_hours: Optional[float] = None,
+    fallback_server_type: Optional[str] = None,
+    default_data_source: str = "simulated",
+    custom_profiles: Optional[Dict[str, HardwarePowerProfile]] = None,
+) -> Dict[str, Any]:
+    """Estimate power and energy consumption across multiple servers.
+
+    Args:
+        servers: Non-empty iterable of per-server telemetry dictionaries.
+        default_duration_hours: Optional duration (hours) used when a server dict
+            omits `duration_hours`.
+        fallback_server_type: Optional hardware profile name (e.g., `'standard_rack'`)
+            applied safely when a server omits explicit `idle_power_watts`/`max_power_watts`
+            and `server_type`.
+        default_data_source: Default `data_source` label when omitted per server.
+        custom_profiles: Optional dictionary of custom `HardwarePowerProfile` objects.
+
+    Returns:
+        JSON-serializable dictionary representing `FleetEnergyEstimationResult`.
+
+    Raises:
+        EnergyEstimationError: If `servers` is empty, invalid, or any server fails validation.
+    """
+    if not isinstance(servers, Iterable) or isinstance(servers, (str, bytes, Mapping)):
+        raise EnergyEstimationError(
+            "Invalid 'servers': expected a non-empty list or iterable of server dicts."
+        )
+
+    server_list = list(servers)
+    if not server_list:
+        raise EnergyEstimationError("Invalid 'servers': server list cannot be empty.")
+
+    results: List[Dict[str, Any]] = []
+    used_fallback = False
+
+    for idx, srv in enumerate(server_list):
+        if not isinstance(srv, Mapping):
+            raise EnergyEstimationError(
+                f"Invalid server entry at index {idx}: expected dict, got {type(srv).__name__}."
+            )
+        has_explicit_power = (
+            srv.get("idle_power_watts") is not None
+            and (
+                srv.get("max_power_watts") is not None
+                or srv.get("peak_power_watts") is not None
+            )
+        )
+        has_profile = (
+            srv.get("server_type") is not None
+            or srv.get("hardware_profile") is not None
+        )
+        if not has_explicit_power and not has_profile and fallback_server_type:
+            used_fallback = True
+
+        duration = srv.get("duration_hours", default_duration_hours)
+        source = srv.get("data_source", default_data_source)
+        res = estimate_energy(
+            srv,
+            duration_hours=duration,
+            fallback_server_type=fallback_server_type,
+            data_source=source,
+            custom_profiles=custom_profiles,
+        )
+        results.append(res)
+
+    count = len(results)
+    total_power = round(sum(r["estimated_power_watts"] for r in results), 10)
+    avg_power = round(total_power / count, 10)
+    total_energy = round(sum(r["energy_kwh"] for r in results), 10)
+    avg_cpu = round(sum(r["cpu_usage"] for r in results) / count, 10)
+
+    assumptions = [
+        "CPU utilization is used as a linear proxy for server power consumption: P = P_idle + (P_max - P_idle) * U.",
+        "Energy is calculated as E (kWh) = P (W) * Duration (hours) / 1000.",
+        "All outputs are model-based estimates (is_estimated=True), not physical power-meter measurements.",
+    ]
+    if used_fallback and fallback_server_type:
+        assumptions.append(
+            f"Missing hardware power specifications defaulted to configurable profile '{fallback_server_type}'."
+        )
+
+    fleet_result = FleetEnergyEstimationResult(
+        server_count=count,
+        total_estimated_power_watts=total_power,
+        average_power_watts=avg_power,
+        total_energy_kwh=total_energy,
+        average_cpu_usage=avg_cpu,
+        servers=results,
+        assumptions=assumptions,
+        calculation_method=CALCULATION_METHOD_LINEAR_CPU,
+        is_estimated=True,
+    )
+    return fleet_result.to_dict()
+
+
 class EnergyEstimator:
-    """Modular, configurable server energy estimator supporting multiple server types."""
+    """Modular, configurable server energy estimator supporting multiple server types and fleets."""
 
     def __init__(
         self,
         profiles: Optional[Dict[str, HardwarePowerProfile]] = None,
         default_data_source: str = "simulated",
+        fallback_server_type: Optional[str] = None,
     ) -> None:
         """Initialize the EnergyEstimator with configurable server hardware profiles.
 
@@ -366,11 +517,14 @@ class EnergyEstimator:
             profiles: Optional custom dictionary of server type profiles. Merged with
                 `DEFAULT_HARDWARE_PROFILES`.
             default_data_source: Default `data_source` tag for estimations.
+            fallback_server_type: Optional profile name used when a server payload omits
+                both explicit power watts and `server_type`.
         """
         self._profiles: Dict[str, HardwarePowerProfile] = dict(DEFAULT_HARDWARE_PROFILES)
         if profiles:
             self._profiles.update(profiles)
         self._default_data_source = default_data_source
+        self._fallback_server_type = fallback_server_type
 
     @property
     def profiles(self) -> Dict[str, HardwarePowerProfile]:
@@ -393,11 +547,17 @@ class EnergyEstimator:
         max_power_watts: Any = None,
         duration_hours: Any = None,
         server_type: Optional[str] = None,
+        fallback_server_type: Optional[str] = None,
         data_source: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Estimate server power and energy consumption, returning a JSON-ready dict."""
         effective_source = (
             data_source if data_source is not None else self._default_data_source
+        )
+        effective_fallback = (
+            fallback_server_type
+            if fallback_server_type is not None
+            else self._fallback_server_type
         )
         return estimate_energy(
             payload,
@@ -407,7 +567,35 @@ class EnergyEstimator:
             max_power_watts=max_power_watts,
             duration_hours=duration_hours,
             server_type=server_type,
+            fallback_server_type=effective_fallback,
             data_source=effective_source,
+            custom_profiles=self._profiles,
+        )
+
+    def estimate_fleet(
+        self,
+        servers: Iterable[Mapping[str, Any]],
+        *,
+        default_duration_hours: Optional[float] = None,
+        fallback_server_type: Optional[str] = None,
+        default_data_source: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Estimate energy consumption for a fleet of multiple servers."""
+        effective_source = (
+            default_data_source
+            if default_data_source is not None
+            else self._default_data_source
+        )
+        effective_fallback = (
+            fallback_server_type
+            if fallback_server_type is not None
+            else self._fallback_server_type
+        )
+        return estimate_fleet_energy(
+            servers,
+            default_duration_hours=default_duration_hours,
+            fallback_server_type=effective_fallback,
+            default_data_source=effective_source,
             custom_profiles=self._profiles,
         )
 
