@@ -1,0 +1,38 @@
+# Virtual environment
+.venv/
+venv/
+env/
+
+# Python cache
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Secrets and local config
+.env
+.env.*
+!.env.example
+
+# ML model files (large binaries, ML team shares them separately)
+*.joblib
+*.pkl
+
+# Logs
+*.log
+logs/
+
+# Database dumps
+*.sqlite3
+*.db
+*.dump
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
