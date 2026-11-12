@@ -11,7 +11,9 @@ from .estimator import (
     EnergyEstimationInput,
     EnergyEstimationResult,
     EnergyEstimator,
+    FleetEnergyEstimationResult,
     estimate_energy,
+    estimate_fleet_energy,
     validate_energy_input,
 )
 from .hardware_profiles import (
@@ -33,13 +35,14 @@ __all__ = [
     "EnergyEstimationInput",
     "EnergyEstimationResult",
     "EnergyEstimator",
+    "FleetEnergyEstimationResult",
     "HardwarePowerProfile",
     "apply_pue_overhead",
     "calculate_energy_kwh",
     "calculate_linear_power_watts",
     "cpu_percentage_to_fraction",
     "estimate_energy",
+    "estimate_fleet_energy",
     "get_hardware_profile",
     "validate_energy_input",
 ]
-

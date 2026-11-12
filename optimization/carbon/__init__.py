@@ -10,7 +10,10 @@ from .calculator import (
     CarbonCalculationInput,
     CarbonCalculationResult,
     CarbonCalculator,
+    FleetCarbonCalculationResult,
     calculate_carbon_emissions,
+    calculate_fleet_carbon_emissions,
+    compare_carbon_scenarios,
     validate_carbon_input,
 )
 from .emission_factors import (
@@ -39,6 +42,7 @@ __all__ = [
     "CarbonCalculator",
     "ENERGY_SCOPE_FACILITY_INCLUDED",
     "ENERGY_SCOPE_IT_ONLY",
+    "FleetCarbonCalculationResult",
     "GRAMS_PER_KILOGRAM",
     "ILLUSTRATIVE_REGIONAL_FACTORS",
     "PUE_MODE_A_FACILITY_INCLUDED",
@@ -46,10 +50,11 @@ __all__ = [
     "RegionalCarbonFactor",
     "SUPPORTED_ENERGY_SCOPES",
     "calculate_carbon_emissions",
+    "calculate_fleet_carbon_emissions",
+    "compare_carbon_scenarios",
     "compute_carbon_emissions_kg",
     "compute_facility_energy_kwh",
     "convert_kg_to_grams",
     "get_regional_carbon_factor",
     "validate_carbon_input",
 ]
-

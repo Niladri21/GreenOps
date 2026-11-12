@@ -1,7 +1,7 @@
 """Core rule-based Optimization Recommendation Engine (`optimization.recommendations.engine`).
 
 Analyses server utilization telemetry, historical metrics, ML anomaly results,
-and ML CPU forecasts to produce explainable, human-reviewed optimization
+and ML CPU/memory forecasts to produce explainable, human-reviewed optimization
 recommendations. Integrates with the Energy Estimation Engine and Carbon
 Calculator only when defensible scenario parameters are supplied.
 """
@@ -37,6 +37,10 @@ REC_HIGH_DISK_UTILIZATION: str = "HIGH_DISK_UTILIZATION"
 REC_LOW_NETWORK_ACTIVITY: str = "LOW_NETWORK_ACTIVITY"
 REC_ANOMALY_DETECTED: str = "ANOMALY_DETECTED"
 REC_PREDICTED_CAPACITY_PRESSURE: str = "PREDICTED_CAPACITY_PRESSURE"
+REC_PREDICTED_MEMORY_PRESSURE: str = "PREDICTED_MEMORY_PRESSURE"
+REC_MEMORY_OVERPROVISIONED: str = "MEMORY_OVERPROVISIONED"
+REC_CAPACITY_IMBALANCE: str = "CAPACITY_IMBALANCE"
+REC_WORKLOAD_CONSOLIDATION_CANDIDATE: str = "WORKLOAD_CONSOLIDATION_CANDIDATE"
 
 # Priority Constants
 PRIORITY_HIGH: str = "High"
@@ -57,6 +61,7 @@ class RecommendationThresholds:
 
     Attributes:
         underutilized_cpu_threshold: CPU % below which a server is flagged as underutilized (< 10%).
+        underutilized_memory_threshold: Memory % below which memory over-provisioning is considered (< 20%).
         high_cpu_threshold: CPU % above which high CPU utilization is flagged (> 90%).
         high_memory_threshold: Memory % above which high memory utilization is flagged (> 85%).
         high_disk_threshold: Disk % above which high disk utilization is flagged (> 85%).
@@ -65,23 +70,32 @@ class RecommendationThresholds:
         min_historical_network_samples: Minimum number of historical samples required before
             Rule E (`LOW_NETWORK_ACTIVITY`) can trigger.
         predicted_cpu_threshold: Predicted CPU % above which predicted capacity pressure is flagged (> 90%).
+        predicted_memory_threshold: Predicted memory % above which predicted memory pressure is flagged (> 85%).
+        imbalance_delta_threshold: Minimum percentage-point difference between CPU and memory
+            utilization (when one is > 80% and the other < 25%) to flag capacity imbalance.
     """
 
     underutilized_cpu_threshold: float = 10.0
+    underutilized_memory_threshold: float = 20.0
     high_cpu_threshold: float = 90.0
     high_memory_threshold: float = 85.0
     high_disk_threshold: float = 85.0
     low_network_mbps_threshold: float = 1.0
     min_historical_network_samples: int = 3
     predicted_cpu_threshold: float = 90.0
+    predicted_memory_threshold: float = 85.0
+    imbalance_delta_threshold: float = 55.0
 
     def __post_init__(self) -> None:
         for name in (
             "underutilized_cpu_threshold",
+            "underutilized_memory_threshold",
             "high_cpu_threshold",
             "high_memory_threshold",
             "high_disk_threshold",
             "predicted_cpu_threshold",
+            "predicted_memory_threshold",
+            "imbalance_delta_threshold",
         ):
             val = getattr(self, name)
             if isinstance(val, bool) or not isinstance(val, (int, float)):
@@ -107,14 +121,31 @@ class RecommendationOutput(BaseModel):
     recommendation_id: str = Field(..., description="Unique UUID4 recommendation identifier.")
     server_id: str = Field(..., description="Identifier of the evaluated server.")
     recommendation_type: str = Field(..., description="Rule category identifier.")
+    category: str = Field(
+        default="resource_utilization",
+        description="High-level category ('resource_utilization', 'infrastructure_optimization', 'predictive').",
+    )
     title: str = Field(..., description="Concise summary title.")
     description: str = Field(..., description="Detailed human-readable explanation.")
+    reason: str = Field(..., description="Root cause / reason for the recommendation.")
     priority: str = Field(..., description="Priority level ('High', 'Medium', 'Low').")
+    severity: str = Field(..., description="Severity level ('High', 'Medium', 'Low').")
+    risk_level: str = Field(
+        default="Low",
+        description="Operational risk level of investigating/applying the recommendation.",
+    )
+    confidence: str = Field(
+        default="High",
+        description="Confidence or evidence level ('High', 'Medium', 'Low').",
+    )
     evidence: Dict[str, Any] = Field(
         ..., description="Supporting metrics, thresholds, and data provenance."
     )
     suggested_action: str = Field(
         ..., description="Actionable human-reviewed next step."
+    )
+    expected_impact: str = Field(
+        ..., description="Expected operational or sustainability impact."
     )
     estimated_energy_saving_kwh: Optional[float] = Field(
         default=None,
@@ -130,7 +161,8 @@ class RecommendationOutput(BaseModel):
     )
     created_at: str = Field(..., description="ISO-8601 UTC creation timestamp.")
     data_source: str = Field(
-        ..., description="Data source classification ('measured', 'estimated', 'simulated', 'ml_prediction')."
+        ...,
+        description="Data source classification ('measured', 'estimated', 'simulated', 'ml_prediction').",
     )
 
     def to_dict(self) -> Dict[str, Any]:
@@ -180,7 +212,7 @@ def validate_server_metrics(payload: Mapping[str, Any]) -> Dict[str, Any]:
     Required fields:
         - `server_id` (non-empty str)
         - `cpu_usage` (0 to 100)
-        - `memory_usage` (0 to 100)
+        - `memory_usage` (0 to 100, or `ram_usage`)
         - `disk_usage` (0 to 100)
         - `network_upload_mbps` (>= 0)
         - `network_download_mbps` (>= 0)
@@ -189,19 +221,12 @@ def validate_server_metrics(payload: Mapping[str, Any]) -> Dict[str, Any]:
         - `historical_metrics` (list of dicts with valid utilization/network values)
         - `anomaly_detection` / `ml_anomaly` (dict or bool + details)
         - `predicted_cpu_usage` / `predicted_cpu_utilization` (0 to 100)
+        - `predicted_memory_usage` / `predicted_memory_utilization` / `predicted_ram_usage` (0 to 100)
+        - `workload_classification` (str)
         - `data_source` (str, default `'measured'`)
         - Optional scenario hardware parameters (`idle_power_watts`, `max_power_watts`,
           `target_idle_power_watts`, `target_max_power_watts`, `duration_hours`,
           `carbon_intensity`, `region`, `energy_scope`, `pue`).
-
-    Args:
-        payload: Raw input dictionary for a single server.
-
-    Returns:
-        Normalized and validated dictionary of server metrics.
-
-    Raises:
-        RecommendationValidationError: If any required metric is missing or invalid.
     """
     if not isinstance(payload, Mapping):
         raise RecommendationValidationError(
@@ -218,7 +243,12 @@ def validate_server_metrics(payload: Mapping[str, Any]) -> Dict[str, Any]:
     server_id = raw_server_id.strip()
 
     cpu_usage = _validate_percentage(payload.get("cpu_usage"), "cpu_usage")
-    memory_usage = _validate_percentage(payload.get("memory_usage"), "memory_usage")
+    raw_mem = (
+        payload.get("memory_usage")
+        if "memory_usage" in payload
+        else payload.get("ram_usage")
+    )
+    memory_usage = _validate_percentage(raw_mem, "memory_usage")
     disk_usage = _validate_percentage(payload.get("disk_usage"), "disk_usage")
     network_upload_mbps = _validate_non_negative(
         payload.get("network_upload_mbps"), "network_upload_mbps"
@@ -278,7 +308,7 @@ def validate_server_metrics(payload: Mapping[str, Any]) -> Dict[str, Any]:
                 )
             validated_history.append(hist_item)
 
-    # Validate optional predicted CPU utilization (accepts either key name)
+    # Validate optional predicted CPU utilization
     raw_predicted_cpu = payload.get(
         "predicted_cpu_utilization", payload.get("predicted_cpu_usage")
     )
@@ -287,6 +317,26 @@ def validate_server_metrics(payload: Mapping[str, Any]) -> Dict[str, Any]:
         predicted_cpu = _validate_percentage(
             raw_predicted_cpu, "predicted_cpu_utilization"
         )
+
+    # Validate optional predicted Memory utilization
+    raw_predicted_mem = payload.get(
+        "predicted_memory_utilization",
+        payload.get("predicted_memory_usage", payload.get("predicted_ram_usage")),
+    )
+    predicted_memory: Optional[float] = None
+    if raw_predicted_mem is not None:
+        predicted_memory = _validate_percentage(
+            raw_predicted_mem, "predicted_memory_utilization"
+        )
+
+    # Validate optional ML workload classification
+    workload_class = payload.get("workload_classification")
+    if workload_class is not None:
+        if not isinstance(workload_class, str) or not workload_class.strip():
+            raise RecommendationValidationError(
+                "Invalid 'workload_classification': expected non-empty string."
+            )
+        workload_class = workload_class.strip()
 
     # Validate optional ML anomaly detection results
     raw_anomaly = payload.get("anomaly_detection", payload.get("ml_anomaly"))
@@ -300,7 +350,9 @@ def validate_server_metrics(payload: Mapping[str, Any]) -> Dict[str, Any]:
                 "details": payload.get("anomaly_details", "ML anomaly flag reported."),
             }
         elif isinstance(raw_anomaly, Mapping):
-            is_anom = raw_anomaly.get("is_anomaly", raw_anomaly.get("anomaly_detected", False))
+            is_anom = raw_anomaly.get(
+                "is_anomaly", raw_anomaly.get("anomaly_detected", False)
+            )
             if not isinstance(is_anom, bool):
                 raise RecommendationValidationError(
                     "Invalid 'anomaly_detection.is_anomaly': expected bool."
@@ -319,7 +371,9 @@ def validate_server_metrics(payload: Mapping[str, Any]) -> Dict[str, Any]:
                 "score": score,
                 "details": raw_anomaly.get(
                     "details",
-                    raw_anomaly.get("evidence", "Anomalous pattern detected by ML model."),
+                    raw_anomaly.get(
+                        "evidence", "Anomalous pattern detected by ML model."
+                    ),
                 ),
             }
         else:
@@ -344,7 +398,10 @@ def validate_server_metrics(payload: Mapping[str, Any]) -> Dict[str, Any]:
             )
     for opt_str_key in ("region", "energy_scope"):
         if payload.get(opt_str_key) is not None:
-            if not isinstance(payload[opt_str_key], str) or not payload[opt_str_key].strip():
+            if (
+                not isinstance(payload[opt_str_key], str)
+                or not payload[opt_str_key].strip()
+            ):
                 raise RecommendationValidationError(
                     f"Invalid '{opt_str_key}': must be a non-empty string."
                 )
@@ -359,6 +416,8 @@ def validate_server_metrics(payload: Mapping[str, Any]) -> Dict[str, Any]:
         "network_download_mbps": network_download_mbps,
         "historical_metrics": validated_history,
         "predicted_cpu_utilization": predicted_cpu,
+        "predicted_memory_utilization": predicted_memory,
+        "workload_classification": workload_class,
         "anomaly_detection": anomaly_info,
         "data_source": data_source.strip(),
         "scenario_params": scenario_params,
@@ -369,11 +428,16 @@ def _build_recommendation(
     *,
     server_id: str,
     recommendation_type: str,
+    category: str,
     title: str,
     description: str,
+    reason: str,
     priority: str,
+    risk_level: str,
+    confidence: str,
     evidence: Dict[str, Any],
     suggested_action: str,
+    expected_impact: str,
     data_source: str,
     estimated_energy_saving_kwh: Optional[float] = None,
     estimated_carbon_saving_kg: Optional[float] = None,
@@ -389,11 +453,17 @@ def _build_recommendation(
         recommendation_id=str(uuid.uuid4()),
         server_id=server_id,
         recommendation_type=recommendation_type,
+        category=category,
         title=title,
         description=description,
+        reason=reason,
         priority=priority,
+        severity=priority,
+        risk_level=risk_level,
+        confidence=confidence,
         evidence=evidence,
         suggested_action=suggested_action,
+        expected_impact=expected_impact,
         estimated_energy_saving_kwh=estimated_energy_saving_kwh,
         estimated_carbon_saving_kg=estimated_carbon_saving_kg,
         approval_status=APPROVAL_PENDING,
@@ -418,16 +488,7 @@ class RecommendationEngine:
         *,
         seen_conditions: Optional[Set[Tuple[str, str]]] = None,
     ) -> List[Dict[str, Any]]:
-        """Evaluate a single server's metrics against all recommendation rules.
-
-        Args:
-            metrics_payload: Server telemetry and optional ML/historical dictionary.
-            seen_conditions: Optional set of `(server_id, recommendation_type)` pairs
-                used to prevent duplicate recommendations across calls or batches.
-
-        Returns:
-            List of structured recommendation dictionaries for the server.
-        """
+        """Evaluate a single server's metrics against all recommendation rules."""
         validated = validate_server_metrics(metrics_payload)
         server_id: str = validated["server_id"]
         cpu_usage: float = validated["cpu_usage"]
@@ -437,6 +498,8 @@ class RecommendationEngine:
         net_down: float = validated["network_download_mbps"]
         history: Optional[List[Dict[str, Any]]] = validated["historical_metrics"]
         predicted_cpu: Optional[float] = validated["predicted_cpu_utilization"]
+        predicted_mem: Optional[float] = validated["predicted_memory_utilization"]
+        workload_class: Optional[str] = validated["workload_classification"]
         anomaly: Optional[Dict[str, Any]] = validated["anomaly_detection"]
         data_source: str = validated["data_source"]
         scenario_params: Dict[str, Any] = validated["scenario_params"]
@@ -452,7 +515,6 @@ class RecommendationEngine:
                 seen_conditions.add(condition_key)
                 recommendations.append(rec.to_dict())
 
-        # Extract historical series if present
         hist_cpu = (
             [h["cpu_usage"] for h in history if "cpu_usage" in h] if history else None
         )
@@ -489,10 +551,13 @@ class RecommendationEngine:
                 "metric": "cpu_usage",
                 "current_cpu_usage_percent": cpu_usage,
                 "observed_average_cpu_percent": avg_cpu,
+                "current_memory_usage_percent": memory_usage,
                 "threshold_percent": self.thresholds.underutilized_cpu_threshold,
                 "historical_samples_evaluated": len(hist_cpu) if hist_cpu else 0,
                 "measurement_type": "observed_telemetry",
             }
+            if workload_class:
+                evidence_a["workload_classification"] = workload_class
             if scenario_meta is not None:
                 evidence_a["scenario_savings_estimate"] = scenario_meta
 
@@ -500,6 +565,7 @@ class RecommendationEngine:
                 _build_recommendation(
                     server_id=server_id,
                     recommendation_type=REC_UNDERUTILIZED_SERVER,
+                    category="infrastructure_optimization",
                     title="Underutilized Server — Review Rightsizing",
                     description=(
                         f"Server '{server_id}' has CPU utilization consistently below "
@@ -507,12 +573,21 @@ class RecommendationEngine:
                         f"(observed: {avg_cpu}%). Review server rightsizing to a smaller "
                         "instance or capacity tier after human verification."
                     ),
+                    reason=(
+                        f"CPU utilization ({avg_cpu}%) is below the "
+                        f"{self.thresholds.underutilized_cpu_threshold}% underutilization threshold."
+                    ),
                     priority=PRIORITY_MEDIUM,
+                    risk_level="Low",
+                    confidence="High" if hist_cpu else "Medium",
                     evidence=evidence_a,
                     suggested_action=(
                         "Review server rightsizing options and approve migration to a "
                         "lower-capacity hardware profile or instance size if peak "
                         "workload requirements permit."
+                    ),
+                    expected_impact=(
+                        "Reduces idle baseline power consumption and over-provisioned compute capacity."
                     ),
                     estimated_energy_saving_kwh=energy_sav,
                     estimated_carbon_saving_kg=carbon_sav,
@@ -533,6 +608,7 @@ class RecommendationEngine:
                 _build_recommendation(
                     server_id=server_id,
                     recommendation_type=REC_HIGH_CPU_UTILIZATION,
+                    category="resource_utilization",
                     title="High CPU Utilization — Capacity Investigation",
                     description=(
                         f"Server '{server_id}' exhibits CPU utilization consistently "
@@ -540,7 +616,13 @@ class RecommendationEngine:
                         f"(current: {cpu_usage}%, average: {avg_high_cpu}%). "
                         "Investigate compute capacity and workload saturation."
                     ),
+                    reason=(
+                        f"CPU utilization ({avg_high_cpu}%) exceeds the "
+                        f"{self.thresholds.high_cpu_threshold}% saturation threshold."
+                    ),
                     priority=PRIORITY_HIGH,
+                    risk_level="Medium",
+                    confidence="High",
                     evidence={
                         "metric": "cpu_usage",
                         "current_cpu_usage_percent": cpu_usage,
@@ -552,6 +634,9 @@ class RecommendationEngine:
                     suggested_action=(
                         "Investigate CPU-intensive processes, profile application bottlenecks, "
                         "or evaluate scaling/load-balancing capacity with operator approval."
+                    ),
+                    expected_impact=(
+                        "Prevents CPU throttling, request latency spikes, and service degradation."
                     ),
                     estimated_energy_saving_kwh=None,
                     estimated_carbon_saving_kg=None,
@@ -572,6 +657,7 @@ class RecommendationEngine:
                 _build_recommendation(
                     server_id=server_id,
                     recommendation_type=REC_HIGH_MEMORY_UTILIZATION,
+                    category="resource_utilization",
                     title="High Memory Utilization — Memory Optimization",
                     description=(
                         f"Server '{server_id}' has memory utilization consistently "
@@ -579,7 +665,13 @@ class RecommendationEngine:
                         f"(current: {memory_usage}%, average: {avg_high_mem}%). "
                         "Recommend memory optimization to prevent OOM or swap thrashing."
                     ),
+                    reason=(
+                        f"Memory utilization ({avg_high_mem}%) exceeds the "
+                        f"{self.thresholds.high_memory_threshold}% threshold."
+                    ),
                     priority=PRIORITY_HIGH,
+                    risk_level="Medium",
+                    confidence="High",
                     evidence={
                         "metric": "memory_usage",
                         "current_memory_usage_percent": memory_usage,
@@ -591,6 +683,9 @@ class RecommendationEngine:
                     suggested_action=(
                         "Inspect application memory footprint for leaks or oversized caches, "
                         "optimize memory allocation, or review memory capacity requirements."
+                    ),
+                    expected_impact=(
+                        "Mitigates out-of-memory (OOM) terminations and excessive disk swap I/O."
                     ),
                     estimated_energy_saving_kwh=None,
                     estimated_carbon_saving_kg=None,
@@ -606,13 +701,20 @@ class RecommendationEngine:
                 _build_recommendation(
                     server_id=server_id,
                     recommendation_type=REC_HIGH_DISK_UTILIZATION,
+                    category="resource_utilization",
                     title="High Disk Utilization — Storage Optimization",
                     description=(
                         f"Server '{server_id}' disk utilization is {disk_usage}%, "
                         f"exceeding the {self.thresholds.high_disk_threshold}% threshold. "
                         "Recommend storage optimization and lifecycle cleanup."
                     ),
+                    reason=(
+                        f"Disk utilization ({disk_usage}%) exceeds the "
+                        f"{self.thresholds.high_disk_threshold}% storage capacity threshold."
+                    ),
                     priority=PRIORITY_MEDIUM,
+                    risk_level="Low",
+                    confidence="High",
                     evidence={
                         "metric": "disk_usage",
                         "current_disk_usage_percent": disk_usage,
@@ -622,6 +724,9 @@ class RecommendationEngine:
                     suggested_action=(
                         "Audit unattached volumes, rotate or compress stale logs/artifacts, "
                         "and implement storage lifecycle policies after operator review."
+                    ),
+                    expected_impact=(
+                        "Reclaims storage capacity and prevents disk-full write failures."
                     ),
                     estimated_energy_saving_kwh=None,
                     estimated_carbon_saving_kg=None,
@@ -644,6 +749,7 @@ class RecommendationEngine:
                 _build_recommendation(
                     server_id=server_id,
                     recommendation_type=REC_LOW_NETWORK_ACTIVITY,
+                    category="infrastructure_optimization",
                     title="Sustained Low Network Activity — Review Scheduling or Consolidation",
                     description=(
                         f"Server '{server_id}' shows sustained low network activity "
@@ -651,12 +757,21 @@ class RecommendationEngine:
                         f"across current and {net_evidence['historical_sample_count']} historical samples). "
                         "Note: Low network activity alone does not prove a server is unnecessary."
                     ),
+                    reason=(
+                        f"Combined network throughput remained below "
+                        f"{self.thresholds.low_network_mbps_threshold} Mbps across historical observations."
+                    ),
                     priority=PRIORITY_LOW,
+                    risk_level="Low",
+                    confidence="Medium",
                     evidence=net_evidence,
                     suggested_action=(
                         "Investigate whether the server runs periodic batch jobs, internal worker "
                         "tasks, or standby services, and evaluate workload scheduling or consolidation "
                         "if appropriate."
+                    ),
+                    expected_impact=(
+                        "Identifies candidates for off-peak batch scheduling or consolidation."
                     ),
                     estimated_energy_saving_kwh=None,
                     estimated_carbon_saving_kg=None,
@@ -673,13 +788,17 @@ class RecommendationEngine:
                 _build_recommendation(
                     server_id=server_id,
                     recommendation_type=REC_ANOMALY_DETECTED,
+                    category="predictive",
                     title=f"Telemetry Anomaly Detected ({anomaly_metric}) — Investigation Required",
                     description=(
                         f"ML anomaly detection reported an anomalous pattern on server "
                         f"'{server_id}' for metric '{anomaly_metric}'. "
                         f"Details: {anomaly.get('details')}"
                     ),
+                    reason=f"ML anomaly detector flagged '{anomaly_metric}'.",
                     priority=PRIORITY_HIGH,
+                    risk_level="Medium",
+                    confidence="Medium",
                     evidence={
                         "metric": anomaly_metric,
                         "anomaly_detected": True,
@@ -693,6 +812,9 @@ class RecommendationEngine:
                     suggested_action=(
                         f"Investigate recent workload changes, deployments, or runaway processes "
                         f"affecting '{anomaly_metric}' on server '{server_id}'."
+                    ),
+                    expected_impact=(
+                        "Detects abnormal resource consumption or runaway workloads early."
                     ),
                     estimated_energy_saving_kwh=None,
                     estimated_carbon_saving_kg=None,
@@ -711,6 +833,7 @@ class RecommendationEngine:
                 _build_recommendation(
                     server_id=server_id,
                     recommendation_type=REC_PREDICTED_CAPACITY_PRESSURE,
+                    category="predictive",
                     title="Predicted CPU Capacity Pressure — Proactive Capacity Planning",
                     description=(
                         f"ML forecasting predicts CPU utilization of {predicted_cpu}% on "
@@ -718,7 +841,13 @@ class RecommendationEngine:
                         f"planning threshold; current measured CPU is {cpu_usage}%). "
                         "This is a model forecast, not a current physical measurement."
                     ),
+                    reason=(
+                        f"ML forecast predicts CPU utilization ({predicted_cpu}%) will exceed "
+                        f"{self.thresholds.predicted_cpu_threshold}%."
+                    ),
                     priority=PRIORITY_HIGH,
+                    risk_level="Medium",
+                    confidence="Medium",
                     evidence={
                         "metric": "predicted_cpu_utilization",
                         "predicted_cpu_utilization_percent": predicted_cpu,
@@ -730,6 +859,56 @@ class RecommendationEngine:
                     suggested_action=(
                         "Review upcoming workload schedules and prepare capacity scaling "
                         "or load distribution plans subject to operator approval."
+                    ),
+                    expected_impact=(
+                        "Prevents forecasted compute bottlenecks before saturation occurs."
+                    ),
+                    estimated_energy_saving_kwh=None,
+                    estimated_carbon_saving_kg=None,
+                    data_source="ml_prediction" if data_source == "measured" else data_source,
+                )
+            )
+
+        # ------------------------------------------------------------------
+        # RULE H: PREDICTED MEMORY PRESSURE (Predicted Memory > 85%, Priority: High)
+        # ------------------------------------------------------------------
+        if (
+            predicted_mem is not None
+            and predicted_mem > self.thresholds.predicted_memory_threshold
+        ):
+            _add_if_unique(
+                _build_recommendation(
+                    server_id=server_id,
+                    recommendation_type=REC_PREDICTED_MEMORY_PRESSURE,
+                    category="predictive",
+                    title="Predicted Memory Capacity Pressure — Proactive Memory Planning",
+                    description=(
+                        f"ML forecasting predicts memory utilization of {predicted_mem}% on "
+                        f"server '{server_id}' (exceeding the {self.thresholds.predicted_memory_threshold}% "
+                        f"planning threshold; current measured memory is {memory_usage}%). "
+                        "This is a model forecast, not a current physical measurement."
+                    ),
+                    reason=(
+                        f"ML forecast predicts memory utilization ({predicted_mem}%) will exceed "
+                        f"{self.thresholds.predicted_memory_threshold}%."
+                    ),
+                    priority=PRIORITY_HIGH,
+                    risk_level="Medium",
+                    confidence="Medium",
+                    evidence={
+                        "metric": "predicted_memory_utilization",
+                        "predicted_memory_utilization_percent": predicted_mem,
+                        "current_measured_memory_usage_percent": memory_usage,
+                        "threshold_percent": self.thresholds.predicted_memory_threshold,
+                        "is_prediction": True,
+                        "measurement_type": "ml_forecast_not_current_measurement",
+                    },
+                    suggested_action=(
+                        "Review forecasted memory growth and evaluate memory allocation "
+                        "or workload rebalancing prior to saturation."
+                    ),
+                    expected_impact=(
+                        "Prevents forecasted memory exhaustion and swap degradation."
                     ),
                     estimated_energy_saving_kwh=None,
                     estimated_carbon_saving_kg=None,
@@ -743,20 +922,7 @@ class RecommendationEngine:
         self,
         servers: Union[Mapping[str, Any], Iterable[Mapping[str, Any]]],
     ) -> List[Dict[str, Any]]:
-        """Evaluate either a single server dict or a collection of server dicts.
-
-        Prevents duplicate recommendations for identical `(server_id, recommendation_type)`
-        conditions across the entire batch.
-
-        Args:
-            servers: Single server metrics mapping or an iterable of server mappings.
-
-        Returns:
-            Flat list of structured recommendation dictionaries across all inputs.
-
-        Raises:
-            RecommendationValidationError: If input is empty or any server fails validation.
-        """
+        """Evaluate either a single server dict or a collection of server dicts."""
         if isinstance(servers, Mapping):
             return self.evaluate_server(servers)
 
@@ -782,15 +948,7 @@ def generate_recommendations(
     *,
     thresholds: Optional[RecommendationThresholds] = None,
 ) -> List[Dict[str, Any]]:
-    """Convenience function to evaluate one or more servers and return recommendations.
-
-    Args:
-        servers: A single server telemetry dictionary or a list of server dictionaries.
-        thresholds: Optional custom `RecommendationThresholds`.
-
-    Returns:
-        List of JSON-serializable recommendation dictionaries.
-    """
+    """Convenience function to evaluate one or more servers and return recommendations."""
     engine = RecommendationEngine(thresholds=thresholds)
     return engine.evaluate(servers)
 
