@@ -230,6 +230,14 @@ class Settings(BaseSettings):
         default=None,
         description="Optional explicit server identifier override.",
     )
+    agent_id: Optional[str] = Field(
+        default=None,
+        description="Alias for server_id (AGENT_ID).",
+    )
+    agent_version: str = Field(
+        default="1.0.0",
+        description="Release version of the GreenOps monitoring agent.",
+    )
 
     # ==========================================
     # 3. Logging Controls
@@ -250,21 +258,41 @@ class Settings(BaseSettings):
         default=True,
         description="Toggle CPU telemetry collection.",
     )
+    enable_cpu: Optional[bool] = Field(
+        default=None,
+        description="Alias for collect_cpu (ENABLE_CPU).",
+    )
     collect_memory: bool = Field(
         default=True,
         description="Toggle memory and swap telemetry collection.",
+    )
+    enable_memory: Optional[bool] = Field(
+        default=None,
+        description="Alias for collect_memory (ENABLE_MEMORY).",
     )
     collect_disk: bool = Field(
         default=True,
         description="Toggle disk filesystem capacity and I/O collection.",
     )
+    enable_disk: Optional[bool] = Field(
+        default=None,
+        description="Alias for collect_disk (ENABLE_DISK).",
+    )
     collect_network: bool = Field(
         default=True,
         description="Toggle network interface throughput and packet collection.",
     )
+    enable_network: Optional[bool] = Field(
+        default=None,
+        description="Alias for collect_network (ENABLE_NETWORK).",
+    )
     collect_hardware: bool = Field(
         default=True,
         description="Toggle static hardware metadata inventory collection.",
+    )
+    enable_system: Optional[bool] = Field(
+        default=None,
+        description="Alias for collect_hardware (ENABLE_SYSTEM).",
     )
 
     # ==========================================
@@ -519,6 +547,23 @@ class Settings(BaseSettings):
             if scheme == "https" and not self.tls_verify and not self.allow_insecure_http:
                 raise ValueError("Disabling TLS verification is prohibited in production.")
 
+        return self
+
+    @model_validator(mode="after")
+    def resolve_feature_and_identity_aliases(self) -> Settings:
+        """Resolve legacy and cross-convention aliases for toggles and identifiers."""
+        if self.agent_id and not self.server_id:
+            object.__setattr__(self, "server_id", self.agent_id)
+        if self.enable_cpu is not None:
+            object.__setattr__(self, "collect_cpu", self.enable_cpu)
+        if self.enable_memory is not None:
+            object.__setattr__(self, "collect_memory", self.enable_memory)
+        if self.enable_disk is not None:
+            object.__setattr__(self, "collect_disk", self.enable_disk)
+        if self.enable_network is not None:
+            object.__setattr__(self, "collect_network", self.enable_network)
+        if self.enable_system is not None:
+            object.__setattr__(self, "collect_hardware", self.enable_system)
         return self
 
     @model_validator(mode="after")

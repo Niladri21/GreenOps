@@ -710,6 +710,41 @@ class SystemTelemetryPayload(BaseModel):
         }
         return flat_map
 
+    def to_normalized_agent_dict(self) -> Dict[str, Any]:
+        """Convert payload into standard normalized agent JSON structure.
+
+        Produces:
+        {
+          "agent_id": "unique-agent-id",
+          "hostname": "system-hostname",
+          "timestamp": "ISO-8601-UTC",
+          "agent_version": "1.0.0",
+          "system": {},
+          "cpu": {},
+          "memory": {},
+          "disk": {},
+          "network": {}
+        }
+        """
+        agent_version = "1.0.0"
+        try:
+            from monitoring.config.settings import settings
+            agent_version = getattr(settings, "agent_version", "1.0.0")
+        except Exception:
+            pass
+
+        return {
+            "agent_id": self.server_id,
+            "hostname": self.hostname,
+            "timestamp": self.timestamp_utc.isoformat(),
+            "agent_version": agent_version,
+            "system": self.hardware.model_dump(mode="json") if self.hardware else {},
+            "cpu": self.cpu.model_dump(mode="json") if self.cpu else {},
+            "memory": self.memory.model_dump(mode="json") if self.memory else {},
+            "disk": self.disk.model_dump(mode="json") if self.disk else {},
+            "network": self.network.model_dump(mode="json") if self.network else {},
+        }
+
 
 class MetricQualityStatus(str, Enum):
     """Data quality and validity classification for normalized telemetry metrics."""

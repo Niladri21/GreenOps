@@ -11,10 +11,16 @@ The monitoring agent implements a decoupled, event-resilient architecture (**Arc
 
 ```
 monitoring/
+├── agent/                   # Agent Controller & CLI (MonitoringAgent, lifecycle, check)
+│   ├── __init__.py          # Public API (MonitoringAgent, AgentState, main)
+│   ├── __main__.py          # Direct execution hook (`python -m monitoring.agent`)
+│   ├── agent.py             # MonitoringAgent orchestrator class
+│   └── cli.py               # Command-line interface (`start`, `check`, `status`, etc.)
 ├── config/                  # Settings and persistent host UUID management
 │   └── settings.py          # pydantic-settings environment configuration
 ├── formatters/              # Pydantic v2 schemas and validation models
-│   └── telemetry.py         # Telemetry contracts (CPU, Memory, Disk, Network, Hardware, Provenance)
+│   ├── telemetry.py         # Telemetry contracts (SystemTelemetryPayload, CommonTelemetryPayload)
+│   └── normalizer.py        # Metric dictionary & alias mapping
 ├── collectors/              # Extraction layer implementing BaseCollector
 │   ├── __init__.py          # Subpackage exports
 │   ├── base.py              # BaseCollector contract and safe_collector decorator
@@ -25,6 +31,10 @@ monitoring/
 │   ├── hardware_collector.py# Cached static hardware and system inventory
 │   ├── aws_collector.py     # Optional AWS EC2 discovery & CloudWatch telemetry
 │   └── registry.py          # CollectorRegistry thread-safe orchestration
+├── services/                # Backend Transmission & Network Resilience
+│   ├── __init__.py          # Services exports (TelemetryClient, RetryManager)
+│   ├── telemetry_client.py  # Authenticated HTTP/HTTPS client
+│   └── retry_manager.py     # Jittered exponential backoff & status classification
 ├── engine/                  # Scheduling, buffering, and time-series preprocessing
 │   ├── buffer.py            # Thread-safe ring buffer with backpressure eviction
 │   ├── scheduler.py         # Two-phase commit collection and dispatch coordinator
@@ -34,7 +44,9 @@ monitoring/
 │   ├── csv_exporter.py      # Standalone historical CSV export sink (primary local)
 │   ├── file_exporter.py     # Local JSON Lines spooler for offline fallback
 │   └── http_exporter.py     # Centralized HTTP ingestion with exponential backoff
-├── tests/                   # 160-test automated pytest verification suite
+├── tests/                   # 173-test automated pytest verification suite
+│   ├── test_agent.py        # MonitoringAgent lifecycle, health, and CLI tests
+│   ├── test_services.py     # TelemetryClient and RetryManager tests
 │   ├── test_local_infrastructure.py # Multi-partition, per-NIC throughput, hardware cache
 │   ├── test_base_and_registry.py   # Base contracts, AWS collector, and registry tests
 │   ├── test_collectors.py          # Hardware extractors with mocked psutil
@@ -293,7 +305,7 @@ Press `Ctrl + C` (`SIGINT`) or issue `SIGTERM`. The agent catches the signal, pe
 
 ## 13. Running Automated Tests
 
-Run the full automated test suite (**56 tests**):
+Run the full automated test suite (**173 tests across 21 test suites**):
 
 ```powershell
 # Windows PowerShell
@@ -303,6 +315,18 @@ Run the full automated test suite (**56 tests**):
 ```bash
 # Linux
 pytest monitoring/tests/ -v
+```
+
+To run targeted test modules:
+```powershell
+# Agent orchestrator and CLI tests
+.\venv\Scripts\python.exe -m pytest monitoring/tests/test_agent.py -v
+
+# Telemetry client and retry manager tests
+.\venv\Scripts\python.exe -m pytest monitoring/tests/test_services.py -v
+
+# System & hardware collector tests
+.\venv\Scripts\python.exe -m pytest monitoring/tests/test_system.py -v
 ```
 
 ---
@@ -363,3 +387,24 @@ GreenOps provides a zero-data-loss, authenticated telemetry transmission pipelin
 - **Storage Quota Enforcement**: Bounded by `GREENOPS_SPOOL_MAX_BYTES=536870912` (512 MB). Applies backpressure before disk exhaustion.
 - **Malformed Line Quarantine**: Corrupted records are isolated in `data/spool/quarantine/` without aborting healthy batch processing.
 - **Two-Phase Spool Recovery & Replay**: When the primary exporter succeeds, `CollectionEngine` drains pending spool files in bounded batches and purges them only upon confirmed delivery.
+
+---
+
+## 18. Troubleshooting & Operational FAQ
+
+### 18.1 Backend is Offline or Returning 5xx Errors
+- **Behavior**: The agent logs retry attempts and falls back to saving telemetry into the local spool directory (`monitoring/data/spool/`).
+- **Data Protection**: Telemetry is buffered in memory and spooled to disk with zero data loss.
+- **Recovery**: Once the backend endpoint comes back online, the agent drains and replays spooled JSONL records automatically.
+
+### 18.2 Permission Denied on Storage or Network Devices
+- **Windows**: Normal user accounts can collect all standard metrics (CPU, RAM, Disks, Network IO). Advanced DMI motherboard serial lookups may yield generic fallback strings if WMI is restricted by group policy.
+- **Linux**: Unprivileged accounts cannot read `/sys/class/dmi/id/*`. The agent handles `PermissionError` and falls back cleanly to `/proc/cpuinfo` and `/proc/version`.
+
+### 18.3 Unmounted Drive or CD-ROM Prompts on Windows
+- **Behavior**: If an unmounted drive letter or empty optical drive (`D:`, `E:`) is present, Windows may report an error when querying usage.
+- **Mitigation**: `DiskCollector` handles `PermissionError` and `OSError` per-mount, ignoring unready drives and continuing to query physical fixed disks without interrupting the cycle.
+
+### 18.4 High Sampling Frequency / Overhead Control
+- **Default**: The default sampling interval is 5.0 seconds, consuming `< 0.2%` CPU and `~35 MB` RSS memory.
+- **Tuning**: On constrained or edge hardware, increase `GREENOPS_COLLECTION_INTERVAL_SECONDS=15` or disable collectors selectively using `ENABLE_NETWORK=false`, etc.
