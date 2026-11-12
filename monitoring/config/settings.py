@@ -163,6 +163,7 @@ class PrometheusTargetConfig(BaseModel):
     def to_discovered_resource(self) -> DiscoveredResource:
         """Map this scrape target to a standardized GreenOps DiscoveredResource."""
         resource_name = self.name or f"{self.host}:{self.port}"
+        env = "onpremises" if self.source in ("on_prem", "remote") else "cloud"
         return DiscoveredResource(
             resource_id=self.target_id,
             resource_type=f"{self.provider}_target",
@@ -171,7 +172,9 @@ class PrometheusTargetConfig(BaseModel):
             resource_name=resource_name,
             hostname=self.host,
             region=self.custom_labels.get("region"),
+            environment=env,
             operating_system=self.operating_system,
+            status="healthy" if self.enabled else "stopped",
             metadata={
                 "endpoint_url": self.sanitized_url,
                 "port": self.port,

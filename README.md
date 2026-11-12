@@ -137,7 +137,7 @@ PROMETHEUS_TARGETS=[{"target_id":"srv-node-01","host":"192.168.1.50","port":9100
 
 ## 6. Verification & Automated Testing
 
-The GreenOps monitoring agent is validated by a 137-test automated pytest suite covering all components.
+The GreenOps monitoring agent is validated by a 152-test automated pytest suite covering all components.
 
 ```bash
 # Run the full test suite
@@ -149,6 +149,7 @@ pytest --cov=monitoring --cov-report=term-missing
 
 | Test Suite | File | Tests | Coverage Scope |
 | :--- | :--- | :---: | :--- |
+| **Common Contracts & Schemas** | `monitoring/tests/test_common_contracts.py` | 15 | Universal telemetry payload, resource identity, NaN/Inf rejection, units |
 | **Base & Registry** | `monitoring/tests/test_base_and_registry.py` | 15 | BaseCollector contracts, AWS collector, registry error isolation |
 | **Hardware Collectors** | `monitoring/tests/test_collectors.py` | 7 | CPU, Memory, Disk, Network collectors with psutil mocking |
 | **Delivery Security** | `monitoring/tests/test_delivery_security.py` | 18 | Auth headers, TLS CA bundles, secret scrubbing, backpressure |
@@ -158,7 +159,9 @@ pytest --cov=monitoring --cov-report=term-missing
 | **ML Time-Series Preprocessor**| `monitoring/tests/test_preprocessor.py` | 5 | Time-series rolling averages, lag features, leakage prevention |
 | **Prometheus & Node Exporter** | `monitoring/tests/test_prometheus_collector.py` | 42 | Scrape client, parser, counter state, mapper, scheduler integration |
 | **Two-Phase Commit & Reliability**| `monitoring/tests/test_reliability.py` | 5 | Buffer retention on failure, shutdown flush, CSV mode safety |
-| **Total** | | **137** | **100% Pass Rate** |
+| **Total** | | **152** | **100% Pass Rate** |
+
+Detailed schema and integration specifications can be found in [docs/TELEMETRY_CONTRACTS.md](file:///d:/GreenOps/GreenOps/docs/TELEMETRY_CONTRACTS.md).
 
 ---
 
