@@ -63,6 +63,7 @@ Every collector inherits from `BaseCollector` and implements the standard lifecy
 | **`NetworkCollector`** | `collectors/network_collector.py` | Per-interface packet counters, upload/download/total throughput (bps), loopback filtering, link speed. | `NetworkStats` |
 | **`HardwareCollector`** | `collectors/hardware_collector.py` | Static hardware metadata inventory (hostname, OS, processor, RAM, disk/NIC inventories, virtualization) with TTL caching. | `HardwareStats` |
 | **`AWSCollector`** | `collectors/aws_collector.py` | Cloud infrastructure monitoring (EC2 instance discovery and CloudWatch metrics). | `AWSEC2Stats` |
+| **`PrometheusCollector`** | `collectors/prometheus_collector.py` | Direct HTTP/HTTPS scraping and exposition parsing for Prometheus and Node Exporter / Windows Exporter endpoints. | `SystemTelemetryPayload` |
 
 ---
 

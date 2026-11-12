@@ -784,6 +784,80 @@ class TestNodeExporterMapper:
         assert result.hardware.operating_system == "windows"
 
 
+class TestSchedulerPrometheusIntegration:
+    """Test suite for CollectionEngine integration with PrometheusCollector."""
 
+    def test_scheduler_harvests_and_buffers_prometheus_targets(self) -> None:
+        from monitoring.engine.scheduler import CollectionEngine
+        from monitoring.engine.buffer import TelemetryBuffer
+        from monitoring.collectors.base import CollectorResult
+        from monitoring.formatters.telemetry import MemoryStats
+
+        buffer = TelemetryBuffer(max_size=50)
+        engine = CollectionEngine(buffer=buffer, polling_interval=15)
+
+        # Create a mock Prometheus collector with a configured target and mapped result
+        mock_prom_collector = MagicMock()
+        target = PrometheusTarget(
+            target_id="prom-node-01",
+            host="192.168.1.100",
+            port=9100,
+            operating_system="linux",
+            scrape_interval_seconds=15,
+        )
+        sample_time = datetime.now(timezone.utc)
+        mock_result = CollectorResult(
+            collector_name="PrometheusCollector",
+            source="remote",
+            provider="prometheus",
+            resource_id="prom-node-01",
+            collected_at=sample_time,
+            status="success",
+            metrics={"cpu_utilization_percent": 18.5},
+            errors=[],
+        )
+        mock_prom_collector.run.return_value = [mock_result]
+        mock_prom_collector.get_target.return_value = target
+        mock_mapped = MetricMappingResult(
+            cpu=None,
+            memory=MemoryStats(
+                total_bytes=16000000000,
+                available_bytes=8000000000,
+                used_bytes=8000000000,
+                usage_percent=50.0,
+            ),
+            disk=None,
+            network=None,
+            hardware=None,
+            canonical_metrics={"cpu_utilization_percent": 18.5},
+            system_uptime_seconds=3600.0,
+            system_boot_time=None,
+        )
+        mock_prom_collector.get_last_mapped_result.return_value = mock_mapped
+
+        engine.prometheus_collector = mock_prom_collector
+
+        # Execute harvest cycle
+        local_payload = engine._harvest_cycle()
+        assert local_payload is not None
+        assert local_payload.source == "on_prem"
+
+        # TelemetryBuffer should now have buffered 2 records: local host + prom target
+        assert len(engine.buffer) == 2
+        buffered_records = engine.buffer.flush()
+        assert len(buffered_records) == 2
+
+        # Record 0 is local host
+        assert buffered_records[0].source == "on_prem"
+
+        # Record 1 is Prometheus target
+        prom_record = buffered_records[1]
+        assert prom_record.server_id == "prom-node-01"
+        assert prom_record.source == "remote"
+        assert prom_record.operating_system == "linux"
+        assert prom_record.collection_interval_seconds == 15
+        assert prom_record.memory is not None
+        assert prom_record.memory.total_bytes == 16000000000
+        assert prom_record.memory.usage_percent == 50.0
 
 

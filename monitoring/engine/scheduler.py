@@ -82,6 +82,22 @@ class CollectionEngine:
             refresh_interval_seconds=getattr(settings, "hardware_refresh_interval", 3600)
         )
 
+        # Configurable Prometheus & Node Exporter Scraper
+        self.prometheus_collector: Optional[object] = None
+        if getattr(settings, "prometheus_enabled", False) or settings.get_prometheus_targets():
+            try:
+                from monitoring.collectors.prometheus_collector import PrometheusCollector
+
+                self.prometheus_collector = PrometheusCollector(
+                    targets=settings.get_prometheus_targets()
+                )
+                logger.info(
+                    "Wired PrometheusCollector with %d active scrape target(s).",
+                    len(settings.get_prometheus_targets()),
+                )
+            except Exception as prom_init_exc:
+                logger.warning("Failed to initialize PrometheusCollector: %s", prom_init_exc)
+
         self.buffer: TelemetryBuffer = buffer or TelemetryBuffer()
 
         # Configurable exporter wiring
@@ -201,10 +217,55 @@ class CollectionEngine:
             # 11. Send sample to buffer
             self.buffer.push(payload)
             logger.debug("Buffered telemetry payload (sample_id=%s). Queue depth: %d", payload.sample_id, len(self.buffer))
-            return payload
         except Exception as exc:
             logger.error("Failed to construct or enqueue telemetry payload: %s", exc, exc_info=True)
-            return None
+            payload = None
+
+        # 12. Harvest configured Prometheus & Node Exporter targets
+        if self.prometheus_collector is not None:
+            try:
+                prom_results = self.prometheus_collector.run()
+                for prom_res in prom_results:
+                    if prom_res.status == "success":
+                        mapped = (
+                            self.prometheus_collector.get_last_mapped_result(prom_res.resource_id)
+                            if hasattr(self.prometheus_collector, "get_last_mapped_result")
+                            else None
+                        )
+                        target = (
+                            self.prometheus_collector.get_target(prom_res.resource_id)
+                            if hasattr(self.prometheus_collector, "get_target")
+                            else None
+                        )
+                        target_hostname = (
+                            getattr(target, "hostname", None)
+                            or (mapped.hardware.hostname if mapped and mapped.hardware and mapped.hardware.hostname else None)
+                            or prom_res.resource_id
+                        )
+                        prom_payload = SystemTelemetryPayload(
+                            server_id=prom_res.resource_id,
+                            timestamp_utc=prom_res.collected_at or datetime.now(timezone.utc),
+                            hostname=target_hostname,
+                            operating_system=getattr(target, "operating_system", "linux"),
+                            collection_interval_seconds=getattr(target, "scrape_interval_seconds", self.polling_interval),
+                            source=prom_res.source or "remote",
+                            cpu=mapped.cpu if mapped else None,
+                            memory=mapped.memory if mapped else None,
+                            disk=mapped.disk if mapped else None,
+                            network=mapped.network if mapped else None,
+                            hardware=mapped.hardware if mapped else None,
+                        )
+                        self.buffer.push(prom_payload)
+                        logger.debug(
+                            "Buffered Prometheus telemetry payload for %s (sample_id=%s). Queue depth: %d",
+                            prom_res.resource_id,
+                            prom_payload.sample_id,
+                            len(self.buffer),
+                        )
+            except Exception as prom_harvest_exc:
+                logger.warning("Prometheus harvest cycle encountered error: %s", prom_harvest_exc)
+
+        return payload
 
     def _transmit_cycle(self) -> None:
         """Dispatch queued telemetry records using two-phase commit acknowledgment.
