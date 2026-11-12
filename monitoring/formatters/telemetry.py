@@ -12,6 +12,7 @@ Defines strict Pydantic v2 models for:
 from __future__ import annotations
 
 import math
+import re
 import uuid
 from datetime import datetime, timezone
 from enum import Enum
@@ -106,9 +107,21 @@ class DiscoveredResource(BaseModel):
         default=None,
         description="Geographic region or availability zone where applicable (e.g. 'ap-south-1').",
     )
+    environment: Optional[str] = Field(
+        default=None,
+        description="Infrastructure environment classification ('cloud' or 'onpremises').",
+    )
+    instance_type: Optional[str] = Field(
+        default=None,
+        description="Compute sizing tier where applicable (e.g. 't3.micro', 'm5.large').",
+    )
     operating_system: Optional[str] = Field(
         default=None,
         description="Operating system family where applicable (e.g. 'windows', 'linux').",
+    )
+    status: Optional[str] = Field(
+        default="healthy",
+        description="Operational health status (e.g. 'running', 'stopped', 'healthy', 'unknown').",
     )
     metadata: Dict[str, Any] = Field(
         default_factory=dict,
@@ -751,7 +764,7 @@ class ResourceIdentity(BaseModel):
     provider: str = Field(
         ...,
         min_length=1,
-        description="Underlying platform provider (e.g. 'local', 'aws', 'azure', 'gcp').",
+        description="Underlying platform provider (e.g. 'local', 'aws', 'azure', 'gcp', 'onprem').",
     )
     resource_name: str = Field(
         ...,
@@ -766,6 +779,36 @@ class ResourceIdentity(BaseModel):
         default=None,
         description="Geographic cloud region or datacenter zone where applicable (e.g. 'ap-south-1').",
     )
+    environment: Optional[str] = Field(
+        default=None,
+        description="Infrastructure environment classification ('cloud' or 'onpremises').",
+    )
+    instance_type: Optional[str] = Field(
+        default=None,
+        description="Compute sizing tier where applicable (e.g. 't3.micro', 'm5.large').",
+    )
+    operating_system: Optional[str] = Field(
+        default=None,
+        description="Operating system family where applicable (e.g. 'windows', 'linux').",
+    )
+    status: Optional[str] = Field(
+        default="healthy",
+        description="Operational health status (e.g. 'running', 'stopped', 'healthy', 'unknown').",
+    )
+    metadata: Dict[str, Any] = Field(
+        default_factory=dict,
+        description="Structured provider metadata.",
+    )
+
+    def validate_resource_identity(self) -> Tuple[bool, Optional[str]]:
+        """Validate resource identifier against platform rules."""
+        clean_id = self.resource_id.strip() if self.resource_id else ""
+        if not clean_id:
+            return False, "Resource identifier cannot be empty."
+        if self.provider.lower() in ("aws", "cloud") and self.resource_type in ("ec2_instance", "virtual_machine"):
+            if not re.match(r"^i-[0-9a-f]{8,17}$", clean_id):
+                return False, f"Invalid AWS EC2 instance ID '{clean_id}'. Expected format '^i-[0-9a-f]{{8,17}}$'."
+        return True, None
 
 
 class NormalizedMetric(BaseModel):
@@ -881,3 +924,185 @@ class NormalizedTelemetry(BaseModel):
             key = f"{m.metric_name}{dim_suffix}"
             flat[key] = m.value
         return flat
+
+    def to_common_payload(self, collection_method: str = "greenops_normalizer") -> CommonTelemetryPayload:
+        """Convert NormalizedTelemetry into the universal CommonTelemetryPayload format."""
+        metrics: Dict[str, Optional[float]] = {}
+        quality: Dict[str, MetricQuality] = {}
+        for m in self.metrics:
+            metrics[m.metric_name] = m.value
+            quality[m.metric_name] = m.quality
+
+        return CommonTelemetryPayload(
+            resource_id=self.resource.resource_id,
+            timestamp=self.collected_at,
+            source=self.resource.source,
+            collection_method=collection_method,
+            interval_seconds=self.collection_interval_seconds,
+            metrics=metrics,
+            quality=quality,
+            sample_id=self.sample_id,
+        )
+
+
+class CommonTelemetryPayload(BaseModel):
+    """Universal ingestion telemetry payload standardizing metric observations across sources.
+
+    Adheres to the GreenOps common architecture contract:
+    {
+        "resource_id": "...",
+        "timestamp": "2026-11-04T10:00:00Z",
+        "source": "greenops_agent",
+        "collection_method": "psutil",
+        "interval_seconds": 60,
+        "metrics": {
+            "cpu_utilization_percent": 45.2,
+            "memory_utilization_percent": 68.5,
+            ...
+        },
+        "quality": {
+            "cpu_utilization_percent": {"status": "VALID", ...}
+        },
+        "sample_id": "..."
+    }
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    resource_id: str = Field(
+        ...,
+        min_length=1,
+        description="Canonical identifier of the monitored resource.",
+    )
+    timestamp: datetime = Field(
+        default_factory=lambda: datetime.now(timezone.utc),
+        description="UTC timestamp representing the observation or collection instant.",
+    )
+    source: str = Field(
+        default="greenops_agent",
+        description="Originating telemetry source tier (e.g. 'greenops_agent', 'aws_cloudwatch', 'prometheus').",
+    )
+    collection_method: str = Field(
+        default="psutil",
+        description="Collection mechanism (e.g. 'psutil', 'boto3', 'node_exporter', 'windows_exporter').",
+    )
+    interval_seconds: int = Field(
+        default=60,
+        ge=1,
+        description="Measurement aggregation or polling interval in seconds.",
+    )
+    metrics: Dict[str, Optional[float]] = Field(
+        default_factory=dict,
+        description="Key-value mapping of canonical metric names to normalized numerical values.",
+    )
+    quality: Dict[str, MetricQuality] = Field(
+        default_factory=dict,
+        description="Data quality metadata per metric observation (VALID, MISSING, INVALID, etc.).",
+    )
+    sample_id: str = Field(
+        default_factory=lambda: str(uuid.uuid4()),
+        description="Globally unique sample identifier (UUIDv4) for this collection event.",
+    )
+
+    @field_validator("metrics")
+    @classmethod
+    def validate_metrics_no_nan_inf(cls, v: Dict[str, Optional[float]]) -> Dict[str, Optional[float]]:
+        for metric_name, val in v.items():
+            if val is not None:
+                if math.isnan(val) or math.isinf(val):
+                    raise ValueError(
+                        f"Metric '{metric_name}' value cannot be NaN or Infinity. "
+                        "Set value=None and record diagnostic in quality."
+                    )
+        return v
+
+    @field_validator("timestamp")
+    @classmethod
+    def validate_utc_timestamp(cls, v: datetime) -> datetime:
+        if v.tzinfo is None:
+            return v.replace(tzinfo=timezone.utc)
+        return v.astimezone(timezone.utc)
+
+    def to_json(self, indent: Optional[int] = None) -> str:
+        """Serialize payload into an ISO-8601 compliant JSON string."""
+        return self.model_dump_json(indent=indent)
+
+    def to_flat_dict(self) -> Dict[str, Any]:
+        """Flatten telemetry attributes into a single-level dictionary."""
+        flat: Dict[str, Any] = {
+            "resource_id": self.resource_id,
+            "sample_id": self.sample_id,
+            "timestamp": self.timestamp.isoformat(),
+            "source": self.source,
+            "collection_method": self.collection_method,
+            "interval_seconds": self.interval_seconds,
+        }
+        for k, v in self.metrics.items():
+            flat[k] = v
+        return flat
+
+    @classmethod
+    def from_system_payload(
+        cls,
+        payload: SystemTelemetryPayload,
+        collection_method: str = "psutil",
+    ) -> CommonTelemetryPayload:
+        """Construct CommonTelemetryPayload from a SystemTelemetryPayload instance."""
+        metrics: Dict[str, Optional[float]] = {
+            "cpu_utilization_percent": payload.cpu.usage_percent if payload.cpu else None,
+            "cpu_physical_cores": float(payload.cpu.physical_cores) if (payload.cpu and payload.cpu.physical_cores is not None) else None,
+            "cpu_logical_cores": float(payload.cpu.logical_cores) if (payload.cpu and payload.cpu.logical_cores is not None) else None,
+            "cpu_frequency_mhz": payload.cpu.frequency_mhz if payload.cpu else None,
+            "memory_total_bytes": float(payload.memory.total_bytes) if payload.memory else None,
+            "memory_used_bytes": float(payload.memory.used_bytes) if payload.memory else None,
+            "memory_available_bytes": float(payload.memory.available_bytes) if payload.memory else None,
+            "memory_utilization_percent": payload.memory.usage_percent if payload.memory else None,
+            "disk_total_bytes": float(payload.disk.total_bytes) if payload.disk else None,
+            "disk_used_bytes": float(payload.disk.used_bytes) if payload.disk else None,
+            "disk_free_bytes": float(payload.disk.free_bytes) if payload.disk else None,
+            "disk_utilization_percent": payload.disk.usage_percent if payload.disk else None,
+            "disk_read_bytes": float(payload.disk.read_bytes) if payload.disk else None,
+            "disk_write_bytes": float(payload.disk.write_bytes) if payload.disk else None,
+            "network_in_bytes": float(payload.network.bytes_recv) if payload.network else None,
+            "network_out_bytes": float(payload.network.bytes_sent) if payload.network else None,
+            "network_packets_received": float(payload.network.packets_recv) if payload.network else None,
+            "network_packets_sent": float(payload.network.packets_sent) if payload.network else None,
+            "network_download_bytes_per_sec": payload.network.rx_throughput_bps if payload.network else None,
+            "network_upload_bytes_per_sec": payload.network.tx_throughput_bps if payload.network else None,
+        }
+        quality: Dict[str, MetricQuality] = {}
+        for k, v in metrics.items():
+            if v is not None:
+                quality[k] = MetricQuality(status=MetricQualityStatus.VALID)
+            else:
+                quality[k] = MetricQuality(status=MetricQualityStatus.MISSING, reason="Sensor unavailable or unpopulated.")
+
+        return cls(
+            resource_id=payload.server_id,
+            timestamp=payload.timestamp_utc,
+            source=payload.source or "greenops_agent",
+            collection_method=collection_method,
+            interval_seconds=payload.collection_interval_seconds,
+            metrics=metrics,
+            quality=quality,
+            sample_id=payload.sample_id,
+        )
+
+    @classmethod
+    def from_normalized_telemetry(
+        cls,
+        telemetry: NormalizedTelemetry,
+        collection_method: str = "greenops_normalizer",
+    ) -> CommonTelemetryPayload:
+        """Construct CommonTelemetryPayload from a NormalizedTelemetry instance."""
+        return telemetry.to_common_payload(collection_method=collection_method)
+
+
+# Wire to_common_payload onto SystemTelemetryPayload
+def _system_payload_to_common_payload(
+    self: SystemTelemetryPayload,
+    collection_method: str = "psutil",
+) -> CommonTelemetryPayload:
+    return CommonTelemetryPayload.from_system_payload(self, collection_method=collection_method)
+
+SystemTelemetryPayload.to_common_payload = _system_payload_to_common_payload  # type: ignore[attr-defined]

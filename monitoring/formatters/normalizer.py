@@ -59,7 +59,11 @@ CANONICAL_METRIC_NAMES: Set[str] = {
     "cpu_frequency_mhz",
     "cpu_context_switches",
     "cpu_interrupts",
-    # Memory
+    # Memory (both canonical memory_* and ram_* supported)
+    "memory_total_bytes",
+    "memory_used_bytes",
+    "memory_available_bytes",
+    "memory_utilization_percent",
     "ram_total_bytes",
     "ram_used_bytes",
     "ram_available_bytes",
@@ -72,6 +76,8 @@ CANONICAL_METRIC_NAMES: Set[str] = {
     "disk_used_bytes",
     "disk_free_bytes",
     "disk_utilization_percent",
+    "disk_read_bytes",
+    "disk_write_bytes",
     "disk_read_bytes_per_sec",
     "disk_write_bytes_per_sec",
     "disk_read_bytes_total",
@@ -81,6 +87,10 @@ CANONICAL_METRIC_NAMES: Set[str] = {
     "disk_read_ops_per_sec",
     "disk_write_ops_per_sec",
     # Network
+    "network_in_bytes",
+    "network_out_bytes",
+    "network_packets_received",
+    "network_packets_sent",
     "network_bytes_sent_total",
     "network_bytes_received_total",
     "network_packets_sent_total",
@@ -100,6 +110,20 @@ CANONICAL_METRIC_NAMES: Set[str] = {
     "status_check_failed",
 }
 
+# Bidirectional Canonical Metric Aliases for Cross-Contract Compatibility
+METRIC_NAME_ALIASES: Dict[str, str] = {
+    "ram_total_bytes": "memory_total_bytes",
+    "ram_used_bytes": "memory_used_bytes",
+    "ram_available_bytes": "memory_available_bytes",
+    "ram_utilization_percent": "memory_utilization_percent",
+    "disk_read_bytes_total": "disk_read_bytes",
+    "disk_write_bytes_total": "disk_write_bytes",
+    "network_bytes_received_total": "network_in_bytes",
+    "network_bytes_sent_total": "network_out_bytes",
+    "network_packets_received_total": "network_packets_received",
+    "network_packets_sent_total": "network_packets_sent",
+}
+
 # Standardized Units Mapping
 CANONICAL_UNITS: Dict[str, str] = {
     "cpu_utilization_percent": "percent",
@@ -108,6 +132,10 @@ CANONICAL_UNITS: Dict[str, str] = {
     "cpu_frequency_mhz": "megahertz",
     "cpu_context_switches": "count",
     "cpu_interrupts": "count",
+    "memory_total_bytes": "bytes",
+    "memory_used_bytes": "bytes",
+    "memory_available_bytes": "bytes",
+    "memory_utilization_percent": "percent",
     "ram_total_bytes": "bytes",
     "ram_used_bytes": "bytes",
     "ram_available_bytes": "bytes",
@@ -119,6 +147,8 @@ CANONICAL_UNITS: Dict[str, str] = {
     "disk_used_bytes": "bytes",
     "disk_free_bytes": "bytes",
     "disk_utilization_percent": "percent",
+    "disk_read_bytes": "bytes",
+    "disk_write_bytes": "bytes",
     "disk_read_bytes_per_sec": "bytes_per_second",
     "disk_write_bytes_per_sec": "bytes_per_second",
     "disk_read_bytes_total": "bytes",
@@ -127,6 +157,10 @@ CANONICAL_UNITS: Dict[str, str] = {
     "disk_write_ops_total": "operations",
     "disk_read_ops_per_sec": "operations_per_second",
     "disk_write_ops_per_sec": "operations_per_second",
+    "network_in_bytes": "bytes",
+    "network_out_bytes": "bytes",
+    "network_packets_received": "packets",
+    "network_packets_sent": "packets",
     "network_bytes_sent_total": "bytes",
     "network_bytes_received_total": "bytes",
     "network_packets_sent_total": "packets",
@@ -378,6 +412,9 @@ class TelemetryNormalizer:
             resource_name=payload.hostname or payload.server_id,
             hostname=payload.hostname,
             region=None,
+            environment="onpremises" if payload.source == "on_prem" else "cloud",
+            operating_system=payload.operating_system,
+            status="healthy",
         )
 
         metrics: List[NormalizedMetric] = []
@@ -858,6 +895,11 @@ class TelemetryNormalizer:
             resource_name=resource.resource_name if resource else res_id,
             hostname=resource.hostname if resource else None,
             region=resource.region if resource else None,
+            environment="cloud",
+            instance_type=resource.instance_type if resource else (resource.metadata.get("instance_type") if resource and resource.metadata else None),
+            operating_system=resource.operating_system if resource else None,
+            status=resource.status if resource else "healthy",
+            metadata=resource.metadata if resource else {},
         )
 
         raw_metrics = result.metrics or {}

@@ -240,7 +240,10 @@ class AWSCollector(BaseCollector):
                         resource_name=resource_name,
                         hostname=inst.get("PrivateDnsName") or inst.get("PublicDnsName"),
                         region=derived_region,
+                        environment="cloud",
+                        instance_type=inst.get("InstanceType"),
                         operating_system=os_family,
+                        status=inst.get("State", {}).get("Name", "healthy"),
                         metadata={
                             "instance_type": inst.get("InstanceType"),
                             "state": inst.get("State", {}).get("Name"),

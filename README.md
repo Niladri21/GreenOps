@@ -137,7 +137,7 @@ PROMETHEUS_TARGETS=[{"target_id":"srv-node-01","host":"192.168.1.50","port":9100
 
 ## 6. Verification & Automated Testing
 
-The GreenOps monitoring agent is validated by a 137-test automated pytest suite covering all components.
+The GreenOps monitoring agent is validated by a 159-test automated pytest suite covering all components.
 
 ```bash
 # Run the full test suite
@@ -149,16 +149,19 @@ pytest --cov=monitoring --cov-report=term-missing
 
 | Test Suite | File | Tests | Coverage Scope |
 | :--- | :--- | :---: | :--- |
+| **Common Contracts & Schemas** | `monitoring/tests/test_common_contracts.py` | 15 | Universal telemetry payload, resource identity, NaN/Inf rejection, units |
 | **Base & Registry** | `monitoring/tests/test_base_and_registry.py` | 15 | BaseCollector contracts, AWS collector, registry error isolation |
 | **Hardware Collectors** | `monitoring/tests/test_collectors.py` | 7 | CPU, Memory, Disk, Network collectors with psutil mocking |
 | **Delivery Security** | `monitoring/tests/test_delivery_security.py` | 18 | Auth headers, TLS CA bundles, secret scrubbing, backpressure |
-| **Ring Buffer & Engine** | `monitoring/tests/test_engine.py` | 5 | FIFO eviction, batch limits, ring buffer capacity |
+| **Ring Buffer & Engine** | `monitoring/tests/test_engine.py` | 8 | FIFO eviction, batch limits, ring buffer capacity, pipeline normalization |
 | **Pydantic Validation** | `monitoring/tests/test_formatters.py` | 13 | Strict schema validation, boundary checks, immutability |
 | **Infrastructure Integration**| `monitoring/tests/test_local_infrastructure.py` | 27 | Real host hardware extraction on Windows and Linux |
-| **ML Time-Series Preprocessor**| `monitoring/tests/test_preprocessor.py` | 5 | Time-series rolling averages, lag features, leakage prevention |
+| **ML Time-Series Preprocessor**| `monitoring/tests/test_preprocessor.py` | 10 | Time-series rolling averages, lag features, min/max, imputation |
 | **Prometheus & Node Exporter** | `monitoring/tests/test_prometheus_collector.py` | 42 | Scrape client, parser, counter state, mapper, scheduler integration |
 | **Two-Phase Commit & Reliability**| `monitoring/tests/test_reliability.py` | 5 | Buffer retention on failure, shutdown flush, CSV mode safety |
-| **Total** | | **137** | **100% Pass Rate** |
+| **Total** | | **159** | **100% Pass Rate** |
+
+Detailed schema and integration specifications can be found in [docs/TELEMETRY_CONTRACTS.md](file:///d:/GreenOps/GreenOps/docs/TELEMETRY_CONTRACTS.md).
 
 ---
 

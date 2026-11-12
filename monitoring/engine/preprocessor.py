@@ -28,19 +28,29 @@ class TelemetryMLPreprocessor:
 
     DEFAULT_PERCENTAGE_COLUMNS: Sequence[str] = (
         "cpu_usage_percent",
+        "cpu_utilization_percent",
         "memory_usage_percent",
+        "memory_utilization_percent",
+        "ram_utilization_percent",
         "memory_swap_percent",
+        "ram_swap_percent",
         "disk_usage_percent",
+        "disk_utilization_percent",
     )
 
     DEFAULT_NON_NEGATIVE_COLUMNS: Sequence[str] = (
         "cpu_context_switches",
         "cpu_interrupts",
         "memory_total_bytes",
+        "ram_total_bytes",
         "memory_available_bytes",
+        "ram_available_bytes",
         "memory_used_bytes",
+        "ram_used_bytes",
         "memory_swap_total_bytes",
+        "ram_swap_total_bytes",
         "memory_swap_used_bytes",
+        "ram_swap_used_bytes",
         "disk_total_bytes",
         "disk_used_bytes",
         "disk_free_bytes",
@@ -50,10 +60,16 @@ class TelemetryMLPreprocessor:
         "disk_write_count",
         "network_bytes_sent",
         "network_bytes_recv",
+        "network_in_bytes",
+        "network_out_bytes",
         "network_tx_throughput_bps",
         "network_rx_throughput_bps",
+        "network_upload_bytes_per_sec",
+        "network_download_bytes_per_sec",
         "network_packets_sent",
         "network_packets_recv",
+        "network_packets_sent_total",
+        "network_packets_received_total",
         "network_err_in",
         "network_err_out",
         "network_drop_in",
@@ -62,9 +78,15 @@ class TelemetryMLPreprocessor:
 
     DEFAULT_TARGET_METRICS: Sequence[Tuple[str, str]] = (
         ("cpu_usage_percent", "cpu_util"),
+        ("cpu_utilization_percent", "cpu_util"),
         ("memory_usage_percent", "memory_util"),
+        ("memory_utilization_percent", "memory_util"),
         ("network_tx_throughput_bps", "tx_throughput"),
+        ("network_upload_bytes_per_sec", "tx_throughput"),
         ("network_rx_throughput_bps", "rx_throughput"),
+        ("network_download_bytes_per_sec", "rx_throughput"),
+        ("disk_read_bytes", "disk_read"),
+        ("disk_write_bytes", "disk_write"),
     )
 
     def __init__(self, df: Optional[pd.DataFrame] = None) -> None:
@@ -74,6 +96,32 @@ class TelemetryMLPreprocessor:
             df: Optional initial Pandas DataFrame of raw or flattened telemetry.
         """
         self.df: Optional[pd.DataFrame] = df.copy() if df is not None else None
+
+    @classmethod
+    def from_telemetry_batch(
+        cls,
+        batch: Sequence[Any],
+    ) -> TelemetryMLPreprocessor:
+        """Construct preprocessor instance directly from a batch of in-memory telemetry payloads.
+
+        Extracts flat dictionary rows from each payload and builds an in-memory DataFrame
+        without requiring disk serialization.
+        """
+        if not batch:
+            return cls(pd.DataFrame())
+
+        records: List[Dict[str, Any]] = []
+        for item in batch:
+            if hasattr(item, "to_flat_dict") and callable(item.to_flat_dict):
+                records.append(item.to_flat_dict())
+            elif hasattr(item, "model_dump") and callable(item.model_dump):
+                records.append(item.model_dump(mode="json"))
+            elif isinstance(item, dict):
+                records.append(item)
+
+        df = pd.DataFrame(records)
+        logger.debug("Ingested in-memory batch of %d telemetry items into preprocessor DataFrame.", len(df))
+        return cls(df)
 
     @classmethod
     def from_csv(cls, filepath: Union[str, Path]) -> TelemetryMLPreprocessor:
@@ -169,6 +217,7 @@ class TelemetryMLPreprocessor:
         rolling_windows: Sequence[int] = (5, 15),
         lags: Sequence[int] = (1, 2),
         include_volatility: bool = True,
+        include_min_max: bool = False,
         target_metrics: Optional[Sequence[Tuple[str, str]]] = None,
     ) -> pd.DataFrame:
         """Generate rolling statistical windows and time-series lag features.
@@ -185,6 +234,7 @@ class TelemetryMLPreprocessor:
             rolling_windows: Sequence of integer window step sizes (e.g. 5, 15).
             lags: Sequence of integer lag step shifts (e.g. 1, 2).
             include_volatility: Whether to compute rolling standard deviation (volatility).
+            include_min_max: Whether to compute rolling min and max values.
             target_metrics: Optional sequence of (source_column, alias_prefix) pairs.
 
         Returns:
@@ -215,6 +265,13 @@ class TelemetryMLPreprocessor:
                 featured[f"{alias}_roll_{window}m"] = grouped.transform(
                     lambda s: s.rolling(window=window, min_periods=1, center=False).mean()
                 )
+                if include_min_max:
+                    featured[f"{alias}_min_{window}m"] = grouped.transform(
+                        lambda s: s.rolling(window=window, min_periods=1, center=False).min()
+                    )
+                    featured[f"{alias}_max_{window}m"] = grouped.transform(
+                        lambda s: s.rolling(window=window, min_periods=1, center=False).max()
+                    )
 
             # Rolling volatility indicator (standard deviation for workload volatility)
             if include_volatility:
@@ -231,3 +288,55 @@ class TelemetryMLPreprocessor:
                 )
 
         return featured
+
+    def impute_missing(
+        self,
+        df: Optional[pd.DataFrame] = None,
+        strategy: str = "forward_fill",
+        max_stale_steps: int = 3,
+        columns: Optional[Sequence[str]] = None,
+    ) -> pd.DataFrame:
+        """Handle missing measurements with leak-free chronological strategies.
+
+        Args:
+            df: Optional DataFrame to process. If None, operates on clean_and_normalize().
+            strategy: 'forward_fill' (bounded past-only ffill per server) or 'mask' (add missing indicator).
+            max_stale_steps: Maximum consecutive missing steps to forward-fill before stopping.
+            columns: Optional list of numeric columns to impute. Defaults to percentage & non-negative columns.
+
+        Returns:
+            pd.DataFrame: Imputed or mask-annotated DataFrame.
+        """
+        source_df = df if df is not None else self.clean_and_normalize()
+        if source_df.empty:
+            return pd.DataFrame()
+
+        imputed: pd.DataFrame = source_df.copy()
+        group_key: Optional[str] = "server_id" if "server_id" in imputed.columns else None
+        target_cols = [
+            c
+            for c in (
+                columns
+                or list(self.DEFAULT_PERCENTAGE_COLUMNS)
+                + list(self.DEFAULT_NON_NEGATIVE_COLUMNS)
+            )
+            if c in imputed.columns
+        ]
+
+        if strategy == "forward_fill":
+            for col in target_cols:
+                if group_key:
+                    imputed[col] = imputed.groupby(group_key)[col].transform(
+                        lambda s: s.ffill(limit=max_stale_steps)
+                    )
+                else:
+                    imputed[col] = imputed[col].ffill(limit=max_stale_steps)
+        elif strategy == "mask":
+            for col in target_cols:
+                imputed[f"{col}_is_missing"] = imputed[col].isna().astype(int)
+        else:
+            raise ValueError(
+                f"Unknown imputation strategy '{strategy}'. Supported: 'forward_fill', 'mask'"
+            )
+
+        return imputed

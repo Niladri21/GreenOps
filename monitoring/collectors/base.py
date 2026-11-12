@@ -143,7 +143,9 @@ class BaseCollector(ABC):
                 resource_name=hostname,
                 hostname=hostname,
                 region=None,
+                environment="onpremises",
                 operating_system=os_family,
+                status="healthy",
                 metadata={"platform": platform.platform()},
             )
             return [resource]

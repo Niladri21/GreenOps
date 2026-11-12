@@ -17,11 +17,15 @@ from typing import Any, Dict, List, Optional, Sequence, Union
 
 from monitoring.config.settings import settings
 from monitoring.exporters.base import BaseExporter
-from monitoring.formatters.telemetry import NormalizedTelemetry, SystemTelemetryPayload
+from monitoring.formatters.telemetry import (
+    CommonTelemetryPayload,
+    NormalizedTelemetry,
+    SystemTelemetryPayload,
+)
 
 logger = logging.getLogger("greenops.monitoring.exporters.file")
 
-TelemetryItem = Union[SystemTelemetryPayload, NormalizedTelemetry]
+TelemetryItem = Union[SystemTelemetryPayload, NormalizedTelemetry, CommonTelemetryPayload]
 
 
 class FileExporter(BaseExporter):
