@@ -217,6 +217,7 @@ class TelemetryMLPreprocessor:
         rolling_windows: Sequence[int] = (5, 15),
         lags: Sequence[int] = (1, 2),
         include_volatility: bool = True,
+        include_min_max: bool = False,
         target_metrics: Optional[Sequence[Tuple[str, str]]] = None,
     ) -> pd.DataFrame:
         """Generate rolling statistical windows and time-series lag features.
@@ -233,6 +234,7 @@ class TelemetryMLPreprocessor:
             rolling_windows: Sequence of integer window step sizes (e.g. 5, 15).
             lags: Sequence of integer lag step shifts (e.g. 1, 2).
             include_volatility: Whether to compute rolling standard deviation (volatility).
+            include_min_max: Whether to compute rolling min and max values.
             target_metrics: Optional sequence of (source_column, alias_prefix) pairs.
 
         Returns:

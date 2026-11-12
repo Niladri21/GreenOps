@@ -123,3 +123,59 @@ class TestTelemetryBuffer:
         assert len(buf) == 0
         assert buf.is_empty
 
+
+class TestEnginePipelineNormalization:
+    """Test suite for CollectionEngine pipeline normalization."""
+
+    def test_normalize_batch_to_common_payload(self) -> None:
+        """Verify normalize_batch converts SystemTelemetryPayload to CommonTelemetryPayload."""
+        from unittest.mock import MagicMock
+        from monitoring.engine.scheduler import CollectionEngine
+        from monitoring.formatters.telemetry import CommonTelemetryPayload
+
+        engine = CollectionEngine()
+        payload = _create_dummy_payload(1)
+        normalized_batch = engine.normalize_batch([payload], target_format="common")
+
+        assert len(normalized_batch) == 1
+        item = normalized_batch[0]
+        assert isinstance(item, CommonTelemetryPayload)
+        assert item.resource_id == "server-test-1"
+        assert item.metrics["cpu_utilization_percent"] == 1.0
+
+    def test_normalize_batch_to_normalized_telemetry(self) -> None:
+        """Verify normalize_batch converts SystemTelemetryPayload to NormalizedTelemetry."""
+        from monitoring.engine.scheduler import CollectionEngine
+        from monitoring.formatters.telemetry import NormalizedTelemetry
+
+        engine = CollectionEngine()
+        payload = _create_dummy_payload(2)
+        normalized_batch = engine.normalize_batch([payload], target_format="normalized")
+
+        assert len(normalized_batch) == 1
+        item = normalized_batch[0]
+        assert isinstance(item, NormalizedTelemetry)
+        assert item.resource.resource_id == "server-test-2"
+
+    def test_transmit_cycle_dispatches_configured_export_format(self) -> None:
+        """Verify _transmit_cycle converts batch according to export_format before calling export."""
+        from unittest.mock import MagicMock
+        from monitoring.engine.scheduler import CollectionEngine
+        from monitoring.formatters.telemetry import CommonTelemetryPayload
+
+        mock_exporter = MagicMock()
+        mock_exporter.export.return_value = True
+
+        engine = CollectionEngine(export_format="common", primary_exporter=mock_exporter)
+        engine.buffer.push(_create_dummy_payload(3))
+
+        engine._transmit_cycle()
+
+        assert mock_exporter.export.called
+        dispatched_batch = mock_exporter.export.call_args[0][0]
+        assert len(dispatched_batch) == 1
+        assert isinstance(dispatched_batch[0], CommonTelemetryPayload)
+        assert dispatched_batch[0].resource_id == "server-test-3"
+        assert engine.buffer.is_empty
+
+

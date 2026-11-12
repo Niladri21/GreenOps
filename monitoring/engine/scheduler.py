@@ -49,6 +49,7 @@ class CollectionEngine:
         primary_exporter: Optional[BaseExporter] = None,
         fallback_exporter: Optional[BaseExporter] = None,
         batch_size: int = 100,
+        export_format: str = "system",
     ) -> None:
         """Initialize the collection engine with collectors and exporters.
 
@@ -63,6 +64,7 @@ class CollectionEngine:
             or settings.polling_interval_seconds
         )
         self.batch_size: int = batch_size
+        self.export_format: str = export_format.lower()
         self.server_id: str = (
             getattr(settings, "server_id", None) or settings.get_or_create_server_id()
         )
@@ -267,6 +269,36 @@ class CollectionEngine:
 
         return payload
 
+    def normalize_batch(
+        self,
+        batch: Sequence[Any],
+        target_format: Optional[str] = None,
+    ) -> List[Any]:
+        """Normalize a batch of telemetry records according to target_format.
+
+        Supports:
+        - 'common': Converts records to CommonTelemetryPayload.
+        - 'normalized': Converts records to NormalizedTelemetry via TelemetryNormalizer.
+        - 'system' (default): Retains native SystemTelemetryPayload.
+        """
+        fmt = (target_format or self.export_format).lower()
+        if fmt == "common":
+            return [
+                p.to_common_payload() if hasattr(p, "to_common_payload") else p
+                for p in batch
+            ]
+        elif fmt == "normalized":
+            from monitoring.formatters.normalizer import TelemetryNormalizer
+            normalizer = TelemetryNormalizer()
+            normalized: List[Any] = []
+            for p in batch:
+                if isinstance(p, SystemTelemetryPayload):
+                    normalized.append(normalizer.normalize_on_prem(p))
+                else:
+                    normalized.append(p)
+            return normalized
+        return list(batch)
+
     def _transmit_cycle(self) -> None:
         """Dispatch queued telemetry records using two-phase commit acknowledgment.
 
@@ -284,14 +316,17 @@ class CollectionEngine:
             return
 
         batch_count = len(batch)
+        export_payloads = self.normalize_batch(batch)
+
         logger.debug(
-            "Dispatching %d telemetry records to %s",
+            "Dispatching %d telemetry records to %s (format=%s)",
             batch_count,
             self.primary_exporter.__class__.__name__,
+            self.export_format,
         )
 
         try:
-            success = self.primary_exporter.export(batch)
+            success = self.primary_exporter.export(export_payloads)
         except Exception as exc:
             logger.error(
                 "Unhandled exception in primary exporter %s: %s",
@@ -323,7 +358,7 @@ class CollectionEngine:
         # Tier 2: Routing to fallback exporter (if configured)
         if self.fallback_exporter is not None:
             try:
-                fallback_success = self.fallback_exporter.export(batch)
+                fallback_success = self.fallback_exporter.export(export_payloads)
                 if fallback_success:
                     self.buffer.ack(batch_count)
                     logger.info(
