@@ -1,14 +1,8 @@
 """GreenOps Monitoring Telemetry In-Memory Buffer.
 
 Provides a thread-safe ring buffer for telemetry payloads with backpressure
-detection, oldest-record eviction, and two-phase retrieval (peek / ack) capabilities.
-
-Durability Limitations:
-    This buffer is an in-memory queue. Data residing in the buffer is volatile and
-    will not survive sudden process crashes (SIGKILL) or host power outages.
-    Durability across network partitions or backend ingestion downtime is achieved
-    in Architecture 2 by pairing this buffer with a local filesystem fallback sink
-    (FileExporter / CSVExporter) that flushes records to persistent storage.
+detection, configurable overflow policies ('reject' or 'evict_oldest'),
+and two-phase retrieval (peek / ack) capabilities.
 """
 
 from __future__ import annotations
@@ -16,64 +10,82 @@ from __future__ import annotations
 import collections
 import logging
 import threading
-from typing import Deque, List, Optional
+from typing import Deque, List, Optional, Union
 
 from monitoring.config.settings import settings
-from monitoring.formatters.telemetry import SystemTelemetryPayload
+from monitoring.formatters.telemetry import NormalizedTelemetry, SystemTelemetryPayload
 
 logger = logging.getLogger("greenops.monitoring.engine.buffer")
 
+TelemetryItem = Union[SystemTelemetryPayload, NormalizedTelemetry]
+
 
 class TelemetryBuffer:
-    """Thread-safe ring buffer for queuing telemetry payloads before export.
+    """Thread-safe bounded queue for buffering telemetry payloads before export.
 
     Implements a two-phase retrieval pattern (peek -> export -> ack) to guarantee
     that records are never discarded prior to confirmed export acknowledgment.
     """
 
-    def __init__(self, max_size: Optional[int] = None) -> None:
+    def __init__(
+        self,
+        max_size: Optional[int] = None,
+        overflow_policy: str = "evict_oldest",
+    ) -> None:
         """Initialize the buffer with bounded capacity and thread synchronization.
 
         Args:
-            max_size: Maximum records stored before oldest-item eviction triggers.
+            max_size: Maximum records stored before capacity limit applies.
+            overflow_policy: 'evict_oldest' (FIFO drop) or 'reject' (backpressure reject).
         """
-        self.max_size: int = max_size or settings.buffer_max_size
-        self._buffer: Deque[SystemTelemetryPayload] = collections.deque()
+        self.max_size: int = max_size or getattr(settings, "effective_buffer_capacity", 1000)
+        self.overflow_policy: str = overflow_policy.strip().lower()
+        self._buffer: Deque[TelemetryItem] = collections.deque()
         self._lock: threading.Lock = threading.Lock()
         self._dropped_count: int = 0
+        self._rejected_count: int = 0
 
-    def push(self, payload: SystemTelemetryPayload) -> bool:
-        """Enqueue a telemetry payload with oldest-record eviction under backpressure.
+    def push(self, payload: TelemetryItem) -> bool:
+        """Enqueue a telemetry payload with backpressure and overflow enforcement.
 
-        Overflow Policy:
-            When len(_buffer) reaches max_size, the oldest record at the head of
-            the queue is evicted and discarded (FIFO eviction) to allow recent
-            metrics to be ingested, incrementing dropped_count.
+        Policies:
+            - 'evict_oldest': Evicts the oldest item at the head of the queue to admit
+              the new sample, incrementing dropped_count. Returns False (eviction occurred).
+            - 'reject': Refuses new samples when capacity is reached to preserve existing
+              unacknowledged telemetry, incrementing rejected_count. Returns False.
 
         Args:
-            payload: Validated SystemTelemetryPayload instance.
+            payload: Validated SystemTelemetryPayload or NormalizedTelemetry instance.
 
         Returns:
-            bool: True if inserted without eviction, False if eviction occurred.
+            bool: True if inserted cleanly without overflow; False if eviction or rejection occurred.
         """
-        evicted = False
         with self._lock:
             if len(self._buffer) >= self.max_size:
-                self._buffer.popleft()
-                self._dropped_count += 1
-                evicted = True
-                logger.warning(
-                    "TelemetryBuffer capacity reached (%d items); dropping oldest record. "
-                    "Cumulative dropped: %d",
-                    self.max_size,
-                    self._dropped_count,
-                )
+                if self.overflow_policy == "reject":
+                    self._rejected_count += 1
+                    logger.warning(
+                        "TelemetryBuffer is FULL (%d items). Backpressure applied: rejected new sample. Cumulative rejected: %d",
+                        self.max_size,
+                        self._rejected_count,
+                    )
+                    return False
+                else:
+                    # 'evict_oldest' FIFO policy
+                    self._buffer.popleft()
+                    self._dropped_count += 1
+                    logger.warning(
+                        "TelemetryBuffer capacity reached (%d items); dropping oldest record. Cumulative dropped: %d",
+                        self.max_size,
+                        self._dropped_count,
+                    )
+                    self._buffer.append(payload)
+                    return False
 
             self._buffer.append(payload)
+            return True
 
-        return not evicted
-
-    def peek(self, batch_size: Optional[int] = None) -> List[SystemTelemetryPayload]:
+    def peek(self, batch_size: Optional[int] = None) -> List[TelemetryItem]:
         """Inspect up to batch_size records from the head without removing them.
 
         Phase 1 of two-phase export: allows exporters to attempt transmission
@@ -83,7 +95,7 @@ class TelemetryBuffer:
             batch_size: Maximum number of records to inspect. If None, inspects all.
 
         Returns:
-            List[SystemTelemetryPayload]: Shallow copy of buffered records.
+            List[TelemetryItem]: Shallow copy of buffered records.
         """
         with self._lock:
             available = len(self._buffer)
@@ -110,10 +122,8 @@ class TelemetryBuffer:
 
         return popped
 
-    def requeue(self, items: List[SystemTelemetryPayload]) -> None:
+    def requeue(self, items: List[TelemetryItem]) -> None:
         """Prepend records back to the head of the buffer after an export failure.
-
-        Used when an external caller has popped records and needs to restore them.
 
         Args:
             items: Records to restore to the buffer head.
@@ -132,7 +142,7 @@ class TelemetryBuffer:
                         self._dropped_count,
                     )
 
-    def flush(self, batch_size: Optional[int] = None) -> List[SystemTelemetryPayload]:
+    def flush(self, batch_size: Optional[int] = None) -> List[TelemetryItem]:
         """Atomically pop up to batch_size records from the head of the buffer.
 
         Preserved for direct-pop callers and backward compatibility.
@@ -141,9 +151,9 @@ class TelemetryBuffer:
             batch_size: Maximum number of records to extract. If None, pops all.
 
         Returns:
-            List[SystemTelemetryPayload]: Popped records.
+            List[TelemetryItem]: Popped records.
         """
-        items: List[SystemTelemetryPayload] = []
+        items: List[TelemetryItem] = []
         with self._lock:
             available = len(self._buffer)
             count = available if batch_size is None else min(batch_size, available)
@@ -164,10 +174,33 @@ class TelemetryBuffer:
             return len(self._buffer) == 0
 
     @property
+    def is_full(self) -> bool:
+        """Check whether the buffer has reached maximum capacity."""
+        with self._lock:
+            return len(self._buffer) >= self.max_size
+
+    @property
+    def capacity(self) -> int:
+        """Maximum record capacity of the buffer."""
+        return self.max_size
+
+    @property
+    def utilization_ratio(self) -> float:
+        """Current capacity utilization fraction between 0.0 and 1.0."""
+        with self._lock:
+            return (len(self._buffer) / self.max_size) if self.max_size > 0 else 0.0
+
+    @property
     def dropped_count(self) -> int:
         """Total cumulative records dropped due to capacity overflow."""
         with self._lock:
             return self._dropped_count
+
+    @property
+    def rejected_count(self) -> int:
+        """Total cumulative records rejected under backpressure policy."""
+        with self._lock:
+            return self._rejected_count
 
     def clear(self) -> None:
         """Discard all buffered records."""
