@@ -219,6 +219,45 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 
+# ==============================================================================
+# GreenOps Machine Learning Module (ml/)
+# ==============================================================================
+# Raw benchmark datasets (keep directories and .gitkeep, ignore data files)
+ml/data/raw/**
+!ml/data/raw/
+!ml/data/raw/*/
+!ml/data/raw/**/.gitkeep
+!ml/data/raw/**/README.md
+
+# Processed and synthetic data
+ml/data/processed/**
+!ml/data/processed/
+!ml/data/processed/**/.gitkeep
+ml/data/synthetic/**
+!ml/data/synthetic/
+!ml/data/synthetic/**/.gitkeep
+
+# Serialized model weights and binary artifacts
+ml/artifacts/**
+!ml/artifacts/
+!ml/artifacts/*/
+!ml/artifacts/**/.gitkeep
+
+# Evaluation output plots and report dumps
+ml/evaluation/plots/**
+!ml/evaluation/plots/
+!ml/evaluation/plots/**/.gitkeep
+ml/evaluation/reports/**
+!ml/evaluation/reports/
+!ml/evaluation/reports/**/.gitkeep
+
+# Model checkpoint & weights file extensions
+*.joblib
+*.pkl
+*.pt
+*.pth
+*.onnx
+*.h5
 # ==========================================
 # GreenOps Project Exclusions
 # ==========================================
