@@ -7,6 +7,9 @@ from app.core.config import get_settings
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import setup_logging
 from app.api.routers import auth, health
+from app.api.routers import auth, health, infrastructure
+
+
 
 def create_app() -> FastAPI:
     settings = get_settings()
@@ -31,7 +34,7 @@ def create_app() -> FastAPI:
 
     register_exception_handlers(app)
     app.include_router(health.router, prefix="/api")
-
+    app.include_router(infrastructure.router, prefix="/api/v1")
     logging.getLogger(__name__).info("%s started in %s mode", settings.app_name, settings.app_env)
     return app
 
