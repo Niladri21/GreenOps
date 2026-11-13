@@ -1,26 +1,54 @@
-# GreenOps Machine Learning
+# GreenOps — Machine Learning Module
 
-This directory contains the machine learning models responsible for resource utilization prediction, anomaly detection, and workload classification.
+## Overview
+The ML module analyzes infrastructure telemetry to identify unusual resource behavior, predict future resource utilization, and classify workload patterns. Its purpose is to provide intelligent insights that help GreenOps identify potential inefficiencies and support better carbon-aware optimization decisions.
 
-- **Responsible Member**: Aarav Pandey
-- **Technology**: Python, Scikit-learn, Pandas, NumPy, Matplotlib, Joblib, PyTorch, XGBoost, FastAPI, Pydantic
+- **Responsible Member**: Aarav Pandey (Member 4 — Machine Learning Developer)
+- **Technology Stack**: Python 3.10+, Scikit-learn, Pandas, NumPy, Joblib, FastAPI, Pydantic, Statsmodels, Matplotlib
 
 ---
 
-## 1. Module Overview & Architecture
+## 1. Core Responsibilities & Workflow
 
-The **GreenOps ML Module** provides intelligence for carbon-aware cloud resource optimization. By modeling cloud resource utilization, identifying anomalies, and classifying workload types, the ML subsystem powers intelligent decision-making across the GreenOps platform (integrating with monitoring, backend, and optimization engines).
+1. **Resource Utilization Forecasting** (`ml/models/forecasting/`): Predicts near-term (15-minute) CPU and RAM demands using Random Forest and persistence baselines to enable proactive carbon-aware autoscaling and power management.
+2. **Anomaly Detection** (`ml/models/anomaly_detection/`): Identifies uncharacteristic workload spikes, memory leaks, and inefficient resource consumption patterns before they cause carbon and energy wastage using Isolation Forest.
+3. **Workload Classification** (`ml/models/workload_classification/`): Classifies cloud telemetry into distinct workload regimes (e.g. idle, steady-low, compute-intensive, memory-intensive) using unsupervised K-Means clustering.
+4. **FastAPI Serving & Inference** (`ml/api/`, `ml/inference/`): Exposes low-latency, schema-validated REST APIs (`/api/ml/status`, `/api/ml/predict`, `/api/ml/detect-anomaly`, `/api/ml/classify`) to the GreenOps Backend.
 
-### Core Pillars
-1. **Resource Utilization Forecasting** (`models/forecasting/`): Predicts near-term and medium-term CPU, memory, and energy demands to enable proactive carbon-aware autoscaling and power management.
-2. **Anomaly Detection** (`models/anomaly_detection/`): Identifies uncharacteristic workload spikes, memory leaks, and inefficient resource consumption patterns before they cause carbon and energy wastage.
-3. **Workload Classification** (`models/workload_classification/`): Classifies cloud workloads (batch jobs, streaming, latency-sensitive microservices, background tasks) to apply tailored green optimization strategies.
+### ML Workflow Architecture
+
+```text
+Backend Telemetry
+       │
+       ▼
+Data Ingestion & Adapters (AIClusterKPI / CODEF / Production Telemetry)
+       │
+       ▼
+Feature Engineering (Windowing, Lags, Rolling Aggregations, Cyclical Encoded Time)
+       │
+       ├───────────────────────────────────────────┐
+       ▼                                           ▼
+15-min CPU/RAM Forecasting (Random Forest)    Anomaly Detection (Isolation Forest)
+       │                                           │
+       ▼                                           ▼
+Workload Classification (K-Means Clustering)   Severity & Confidence Scoring
+       │                                           │
+       └─────────────────────┬─────────────────────┘
+                             ▼
+                 ML Inference Service (FastAPI)
+                             │
+                             ▼
+         Structured, Validated Pydantic ML Output
+                             │
+                             ▼
+             GreenOps Backend & Optimization Engines
+```
 
 ---
 
 ## 2. Directory Structure & Component Roles
 
-```
+```text
 ml/
 ├── README.md                      # ML module documentation & architectural guide
 ├── requirements.txt               # Python package dependencies for ML module
@@ -30,102 +58,110 @@ ml/
 │   ├── README.md                  # Dataset placement guide & format specifications
 │   ├── __init__.py
 │   ├── raw/                       # Unprocessed benchmark datasets (git-ignored)
-│   │   ├── SMD/                   # Server Machine Dataset files
-│   │   ├── NAB/                   # Numenta Anomaly Benchmark files
-│   │   └── Alibaba/               # Alibaba Cluster Trace data
 │   ├── processed/                 # Cleaned, normalized, and feature-ready datasets
 │   ├── synthetic/                 # Synthetically generated traces for testing
 │   └── adapters/                  # Ingestion loaders mapping raw benchmarks to GreenOps schema
 │
 ├── features/                      # Feature engineering & transformation logic
-│   └── __init__.py                # Windowing, lag features, rolling statistics, encodings
+│   ├── __init__.py
+│   ├── anomaly_features.py        # Robust scaling, multi-metric anomaly features
+│   └── time_series_features.py    # Lag, rolling statistics, cyclical time encodings
 │
 ├── schemas/                       # Pydantic data schemas & validation models
-│   └── __init__.py                # Telemetry schemas, prediction inputs/outputs, contract models
+│   ├── __init__.py
+│   ├── telemetry.py               # Raw & standardized node/cluster telemetry records
+│   ├── anomaly.py                 # Anomaly detection request/response & severity models
+│   ├── forecasting.py             # CPU/RAM resource forecast models & horizons
+│   ├── workload_classification.py # Cluster assignment & profile descriptions
+│   └── api.py                     # Unified FastAPI request & response contracts
 │
 ├── models/                        # Model definitions & architectures
 │   ├── __init__.py
-│   ├── anomaly_detection/         # Isolation Forest, Autoencoders, LOF models
-│   ├── forecasting/               # Time-series forecasters (ARIMA, XGBoost, LSTM/GRU)
-│   └── workload_classification/   # Random Forest, Gradient Boosted Classifiers
-│
-├── training/                      # Training workflows & automation
-│   ├── README.md
-│   ├── __init__.py
-│   └── pipelines/                 # End-to-end training, hyperparameter tuning & cross-validation
+│   ├── anomaly_detection/         # Global & Node-Specific Isolation Forest detectors
+│   ├── forecasting/               # Random Forest CPU/RAM forecasters & persistence baselines
+│   └── workload_classification/   # Unsupervised K-Means clusterers & scalers
 │
 ├── artifacts/                     # Serialized model weights & pipeline binaries (git-ignored)
-│   ├── anomaly/                   # Saved anomaly detection checkpoints & scalers
-│   ├── forecasting/               # Saved forecasting weights & state dicts
-│   └── classification/            # Saved workload classifier models & label encoders
+│   ├── anomaly/                   # Saved Isolation Forest pipelines & metadata
+│   ├── forecasting/               # Saved Random Forest models & forecasting metadata
+│   └── workload_classification/   # Saved K-Means models, scalers & cluster profiles
 │
 ├── evaluation/                    # Model evaluation & benchmarking
-│   ├── README.md
 │   ├── __init__.py
-│   ├── metrics/                   # Custom loss functions, accuracy, MAE/RMSE, F1-score utilities
-│   ├── plots/                     # Generated visual plots, confusion matrices, ROC curves
-│   └── reports/                   # Performance benchmarks and markdown/JSON validation reports
+│   ├── metrics/                   # Anomaly, forecasting (MAE/RMSE/MAPE), and clustering metrics
+│   ├── plots/                     # Generated evaluation plots
+│   └── reports/                   # Performance reports and markdown benchmark summaries
 │
-├── inference/                     # Low-latency inference engines
-│   └── __init__.py                # Model loaders, batch/real-time inference runners
-│
-├── api/                           # Model serving API layer
+├── inference/                     # Production inference predictors
 │   ├── __init__.py
-│   └── routes/                    # FastAPI endpoints exposing inference services to Backend
+│   ├── anomaly_predictor.py       # Isolation Forest batch & real-time predictor
+│   ├── forecasting_predictor.py   # CPU RF + RAM persistence/RF forecaster
+│   └── workload_predictor.py      # K-Means clustering predictor & regime classifier
 │
-├── notebooks/                     # Exploratory Data Analysis & Prototyping
-│   └── README.md                  # Jupyter notebooks for experiments and visualizations
+├── api/                           # FastAPI serving layer (Phase 5)
+│   ├── __init__.py
+│   ├── main.py                    # FastAPI application factory & Uvicorn single-worker runner
+│   ├── dependencies.py            # Model registry, lifespan loading, error classification
+│   └── routes/
+│       └── ml_routes.py           # REST endpoints (/status, /predict, /detect-anomaly, /classify)
 │
-├── scripts/                       # Automation and utility scripts
-│   └── __init__.py                # CLI runners for data prep, training trigger, and evaluation
+├── training/                      # Training workflows & automation
+│   ├── __init__.py
+│   └── pipelines/                 # Training scripts for anomaly, forecasting, and clustering
 │
-├── config/                        # Configuration parameters
-│   └── __init__.py                # YAML / Python settings (hyperparameters, paths, feature lists)
+├── scripts/                       # Preprocessing and inspection scripts
+│   ├── __init__.py
+│   ├── preprocess_all.py          # Preprocessing pipeline runner
+│   ├── inspect_datasets.py        # Dataset discovery & schema inspection
+│   └── deep_investigation.py      # Telemetry deep-dive & distribution analysis
 │
-└── tests/                         # Unit and integration test suite
-    └── __init__.py                # Pytest cases verifying data adapters, features, and models
+└── tests/                         # Comprehensive unit & integration test suite
+    ├── __init__.py
+    ├── run_tests.py               # Phase 1 test runner
+    ├── test_adapters.py           # Ingestion adapters tests
+    ├── test_features.py           # Feature engineering tests
+    ├── test_anomaly_detection.py  # Isolation Forest tests
+    ├── test_node_specific_isolation_forest.py # Node-specific detection tests
+    ├── test_forecasting.py        # CPU & RAM forecasting tests
+    ├── test_workload_clustering.py# K-Means clustering tests
+    └── test_ml_api.py             # FastAPI serving layer & contract tests
 ```
 
 ---
 
-## 3. Dataset Placement Guide
+## 3. Expected Structured Output
 
-Benchmark datasets are intentionally not stored in Git. Please download the datasets and place them manually into their respective directories:
+The ML module returns strictly-typed Pydantic responses:
 
-### 1. Server Machine Dataset (SMD)
-- **Target Folder**: `ml/data/raw/SMD/`
-- **Description**: Collected over 5 weeks from 28 machines across 3 server groups by a large Internet firm.
-- **Expected Files**:
-  - `machine-1-1.txt`, `machine-1-2.txt`, etc.
-  - Or subdirectories: `train/`, `test/`, `test_label/`, and `interpretation_label/`
-- **Usage**: Multi-variate anomaly detection and metric correlation modeling.
+- **Resource Forecasting (`/api/ml/predict`)**:
+  - `cpu_utilization_forecast_pct`: Predicted 15-minute ahead CPU utilization (%)
+  - `predicted_ram_used_gib`: Predicted 15-minute ahead RAM used (GiB, persistence default)
+  - `forecast_horizon_minutes`: Horizon length (15 minutes)
+  - `latest_measured_cpu_pct` & `latest_measured_ram_gib`: Context telemetry anchors
+  - `cpu_model_version` & `ram_model_version`: Tracked model artifact versions
 
-### 2. Numenta Anomaly Benchmark (NAB)
-- **Target Folder**: `ml/data/raw/NAB/`
-- **Description**: Real-world cloud metrics with timestamps and labeled anomaly windows.
-- **Expected Files**:
-  - `realAWSCloudwatch/` (e.g., `ec2_cpu_utilization_*.csv`, `rds_cpu_utilization_*.csv`)
-  - `labels/raw/combined_labels.json`
-- **Usage**: Validating streaming anomaly detectors on cloud server infrastructure.
+- **Anomaly Detection (`/api/ml/detect-anomaly`)**:
+  - `is_anomaly`: Binary flag (0 = normal, 1 = anomalous)
+  - `anomaly_score`: Continuous anomaly score [0.0, 1.0]
+  - `severity`: Normalized level (`normal`, `low`, `medium`, `high`, `critical`)
+  - `supporting_kpis`: Telemetry snapshot supporting the diagnostic
+  - `model_mode`: `global` (default) or `node_specific_experimental`
 
-### 3. Alibaba Cluster Trace Data
-- **Target Folder**: `ml/data/raw/Alibaba/`
-- **Description**: Large-scale cluster telemetry containing co-located batch and microservice container traces.
-- **Expected Files**:
-  - CSV / compressed files such as `container_usage.csv`, `batch_task.csv`, `machine_usage.csv`
-- **Usage**: Workload classification, diurnal utilization profiling, and cluster resource forecasting.
+- **Workload Classification (`/api/ml/classify`)**:
+  - `cluster_id`: Assigned K-Means cluster index
+  - `descriptive_label`: Profile name (e.g., `Low CPU / Low RAM (Steady)`, `High CPU / High RAM`)
+  - `centroid_distance`: Distance to assigned cluster centroid
+  - `is_outlier`: Flag indicating distance exceeds p99 validation threshold
 
 ---
 
 ## 4. Setup & Installation
 
-To set up the development environment for the Machine Learning module:
-
 ```bash
 # 1. Navigate to the ML directory
 cd ml
 
-# 2. Create and activate a Python virtual environment (Python 3.10+ recommended)
+# 2. Create and activate a virtual environment
 python -m venv .venv
 
 # Windows PowerShell:
@@ -139,9 +175,36 @@ pip install --upgrade pip
 pip install -r requirements.txt
 ```
 
+### Running Tests
+
+```bash
+# Run Phase 1 adapter and feature tests:
+python ml/tests/run_tests.py
+
+# Run Phases 2-5 model, forecasting, clustering, and API tests:
+python -m unittest ml.tests.test_anomaly_detection ml.tests.test_node_specific_isolation_forest ml.tests.test_forecasting ml.tests.test_workload_clustering ml.tests.test_ml_api -v
+```
+
+### Starting the ML Inference API
+
+```bash
+uvicorn ml.api.main:app --host 127.0.0.1 --port 8000 --workers 1
+```
+
 ---
 
 ## 5. Team Safety & Version Control Guidelines
-- **Zero Impact on Teammates**: All ML code, models, and artifacts reside strictly in `ml/`. Teammates working on `backend/`, `frontend/`, `monitoring/`, or `optimization/` can develop independently.
-- **Git Ignore Safeguards**: Raw dataset files in `ml/data/raw/`, serialized model checkpoints in `ml/artifacts/`, and bulky evaluation dumps in `ml/evaluation/` are git-ignored. Keep directory structures intact with `.gitkeep`.
-- **Contracts**: Data models and inference endpoints exposed in `ml/schemas/` and `ml/api/` will adhere strictly to team API contracts.
+
+- **Zero Impact on Teammates**: All ML code, models, and artifacts reside strictly in `ml/`. Teammates working on `backend/`, `frontend/`, `monitoring/`, or `optimization/` can develop independently without dependency conflicts.
+- **Git Ignore Safeguards**: Raw dataset files in `ml/data/raw/`, serialized model checkpoints (`*.joblib`) in `ml/artifacts/`, and bulky evaluation dumps in `ml/evaluation/` are git-ignored. Directory structures are maintained via `.gitkeep`.
+- **API Contracts**: All request/response contracts conform to Pydantic schemas in `ml/schemas/api.py`, ensuring seamless integration with the GreenOps Backend.
+- **Development Guidelines**: Maintain consistent metric units (GiB, %, Mbps) and chronological ordering. Evaluate models against baselines, never train during inference, and reject invalid or stale telemetry gracefully.
+
+---
+
+## 6. Integration Dependencies
+
+- **Monitoring**: Collects node and container telemetry, forwarded via the Backend.
+- **Backend**: Validates incoming telemetry, orchestrates requests to the ML FastAPI layer, and persists ML insights.
+- **Optimization**: Consumes forecasts, anomaly scores, and workload classifications to recommend carbon-aware scheduling and node rightsizing.
+- **Frontend**: Visualizes resource utilization forecasts, anomaly alerts, and active workload cluster distribution.
