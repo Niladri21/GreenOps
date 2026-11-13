@@ -258,4 +258,29 @@ ml/evaluation/reports/**
 *.pth
 *.onnx
 *.h5
+# ==========================================
+# GreenOps Project Exclusions
+# ==========================================
+
+# Persistent machine identity cache
+.server_id
+*.server_id
+monitoring/.server_id
+
+# Runtime telemetry spools, fallbacks, and quarantine
+**/data/spool/
+**/data/fallback/
+**/data/quarantine/
+**/data/exports/
+**/data/*.csv
+**/data/*.jsonl
+
+# Temporary trash and backup directories
+venv_trash_*/
+*.bak/
+
+# Environment configurations and secrets
+.env
+.env.*
+!.env.example
 
