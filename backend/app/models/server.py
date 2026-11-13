@@ -52,4 +52,4 @@ class Server(Base):
     scenarios: Mapped[list["OptimizationScenario"]] = relationship(
         back_populates="server", cascade="all, delete-orphan", passive_deletes=True
     )
-    audit_logs: Mapped[list["AuditLog"]] = relationship(back_populates="user")
+    audit_logs: Mapped[list["AuditLog"]] = relationship(back_populates="server")
