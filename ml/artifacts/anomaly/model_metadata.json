@@ -1,0 +1,44 @@
+{
+  "model_version": "iforest-aiclusterkpi-v1.0.0",
+  "model_type": "IsolationForest",
+  "created_at": "2026-11-11T07:35:16.687189+00:00",
+  "training_datasets": [
+    "train1",
+    "train2"
+  ],
+  "training_rows": 122927,
+  "features": [
+    "cpu_utilization_pct",
+    "mem_available_gb",
+    "disk_io_wait",
+    "net_in_mbps",
+    "cpu_utilization_pct_dev30",
+    "cpu_utilization_pct_diff1",
+    "cpu_utilization_pct_roll_std5",
+    "mem_available_gb_dev30",
+    "mem_available_gb_diff1",
+    "mem_available_gb_diff5",
+    "disk_io_wait_dev30",
+    "disk_io_wait_roll_std5",
+    "net_in_mbps_dev30",
+    "net_in_mbps_diff1",
+    "net_in_mbps_roll_std5"
+  ],
+  "hyperparameters": {
+    "n_estimators": 200,
+    "max_samples": 256,
+    "contamination": 0.02,
+    "random_state": 42,
+    "scaler": "RobustScaler",
+    "baseline_window_min": 30,
+    "short_window_min": 5,
+    "max_gap_seconds": 180.0
+  },
+  "severity_thresholds_raw_score": {
+    "threshold_anomaly": -0.5658933062484484,
+    "q01_medium": -0.6020068346206137,
+    "q005_high": -0.6347460648341198,
+    "q001_critical": -0.6891485181722936
+  },
+  "score_interpretation": "anomaly_score = offset_ - score_samples(X) = -decision_function(X). anomaly_score > 0.0 triggers anomaly_flag=1. Severity tiers map raw score_samples against training baseline quantiles (2%, 1%, 0.5%, 0.1%)."
+}

@@ -185,10 +185,10 @@ python ml/tests/run_tests.py
 python -m unittest ml.tests.test_anomaly_detection ml.tests.test_node_specific_isolation_forest ml.tests.test_forecasting ml.tests.test_workload_clustering ml.tests.test_ml_api -v
 ```
 
-### Starting the ML Inference API
+### Starting the ML Inference API (Port 8001)
 
 ```bash
-uvicorn ml.api.main:app --host 127.0.0.1 --port 8000 --workers 1
+uvicorn ml.api.main:app --host 127.0.0.1 --port 8001 --workers 1
 ```
 
 ---
@@ -196,7 +196,7 @@ uvicorn ml.api.main:app --host 127.0.0.1 --port 8000 --workers 1
 ## 5. Team Safety & Version Control Guidelines
 
 - **Zero Impact on Teammates**: All ML code, models, and artifacts reside strictly in `ml/`. Teammates working on `backend/`, `frontend/`, `monitoring/`, or `optimization/` can develop independently without dependency conflicts.
-- **Git Ignore Safeguards**: Raw dataset files in `ml/data/raw/`, serialized model checkpoints (`*.joblib`) in `ml/artifacts/`, and bulky evaluation dumps in `ml/evaluation/` are git-ignored. Directory structures are maintained via `.gitkeep`.
+- **Git Ignore Safeguards**: The 7 required production model artifacts (~8.75 MB total) are tracked via `ml/.gitignore` so fresh clones start healthy immediately. Raw dataset files in `ml/data/raw/`, optional experimental weights, and bulky evaluation dumps remain git-ignored. Directory structures are maintained via `.gitkeep`.
 - **API Contracts**: All request/response contracts conform to Pydantic schemas in `ml/schemas/api.py`, ensuring seamless integration with the GreenOps Backend.
 - **Development Guidelines**: Maintain consistent metric units (GiB, %, Mbps) and chronological ordering. Evaluate models against baselines, never train during inference, and reject invalid or stale telemetry gracefully.
 
