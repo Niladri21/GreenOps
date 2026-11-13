@@ -21,5 +21,6 @@ class User(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+    audit_logs: Mapped[list["AuditLog"]] = relationship(back_populates="user")
 
     servers: Mapped[list["Server"]] = relationship(back_populates="owner")
