@@ -26,6 +26,11 @@ share/python-wheels/
 *.egg
 MANIFEST
 
+# Frontend node dependencies
+node_modules/
+**/node_modules/
+dist/
+
 # PyInstaller
 #   Usually these files are written by a python script from a template
 #   before PyInstaller builds the exe, so as to inject date/other infos into it.
@@ -258,6 +263,24 @@ ml/evaluation/reports/**
 *.pth
 *.onnx
 *.h5
+
+# ==============================================================================
+# GreenOps Machine Learning Engine (ml_engine/)
+# ==============================================================================
+ml_engine/data/raw/**
+!ml_engine/data/raw/
+!ml_engine/data/raw/**/.gitkeep
+ml_engine/data/processed/**
+!ml_engine/data/processed/
+!ml_engine/data/processed/**/.gitkeep
+ml_engine/data/synthetic/**
+!ml_engine/data/synthetic/
+!ml_engine/data/synthetic/**/.gitkeep
+ml_engine/artifacts/**
+!ml_engine/artifacts/
+!ml_engine/artifacts/*/
+!ml_engine/artifacts/**/.gitkeep
+
 # ==========================================
 # GreenOps Project Exclusions
 # ==========================================
@@ -266,6 +289,13 @@ ml/evaluation/reports/**
 .server_id
 *.server_id
 monitoring/.server_id
+
+# Local database files
+*.db
+*.sqlite
+*.sqlite3
+*.db-journal
+*.sqlite3-journal
 
 # Runtime telemetry spools, fallbacks, and quarantine
 **/data/spool/
@@ -282,5 +312,25 @@ venv_trash_*/
 # Environment configurations and secrets
 .env
 .env.*
+*.env
+*.env.*
 !.env.example
+!**/.env.example
+!*.env.example
+
+# Operating System specific files
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+[Dd]esktop.ini
+
+# IDE & Editor temporary files
+.idea/
+*.swp
+*.swo
+*~
 
