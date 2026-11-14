@@ -1,52 +1,72 @@
 import React from 'react'
+import { CheckCircle2, AlertTriangle, XCircle, Clock } from 'lucide-react'
 
 export default function StatusBadge({ status = 'online' }) {
-  const normalized = status.toLowerCase()
+  const normalized = String(status).toLowerCase()
 
   const config = {
     online: {
-      bg: 'bg-emerald-500/10',
-      text: 'text-emerald-400',
-      border: 'border-emerald-500/20',
-      dot: 'bg-emerald-500',
+      classes: 'theme-emerald-badge',
+      icon: CheckCircle2,
       label: 'Online',
     },
+    success: {
+      classes: 'theme-emerald-badge',
+      icon: CheckCircle2,
+      label: 'Success',
+    },
+    approved: {
+      classes: 'theme-emerald-badge',
+      icon: CheckCircle2,
+      label: 'Approved',
+    },
     degraded: {
-      bg: 'bg-amber-500/10',
-      text: 'text-amber-400',
-      border: 'border-amber-500/20',
-      dot: 'bg-amber-500',
+      classes:
+        'bg-amber-500/12 text-amber-800 dark:text-amber-300 border-amber-500/25',
+      icon: AlertTriangle,
       label: 'Degraded',
     },
+    warning: {
+      classes:
+        'bg-amber-500/12 text-amber-800 dark:text-amber-300 border-amber-500/25',
+      icon: AlertTriangle,
+      label: 'Warning',
+    },
+    pending: {
+      classes: 'glass-pill theme-text-secondary',
+      icon: Clock,
+      label: 'Pending',
+    },
+    'pending review': {
+      classes: 'glass-pill theme-text-secondary',
+      icon: Clock,
+      label: 'Pending Review',
+    },
     offline: {
-      bg: 'bg-rose-500/10',
-      text: 'text-rose-400',
-      border: 'border-rose-500/20',
-      dot: 'bg-rose-500',
+      classes:
+        'bg-red-500/12 text-red-800 dark:text-red-300 border-red-500/25',
+      icon: XCircle,
       label: 'Offline',
     },
     idle: {
-      bg: 'bg-slate-700/20',
-      text: 'text-slate-400',
-      border: 'border-slate-700',
-      dot: 'bg-slate-400',
+      classes: 'glass-pill theme-text-muted',
+      icon: Clock,
       label: 'Idle',
     },
   }[normalized] || {
-    bg: 'bg-slate-800',
-    text: 'text-slate-400',
-    border: 'border-slate-700',
-    dot: 'bg-slate-500',
+    classes: 'glass-pill theme-text-secondary',
+    icon: Clock,
     label: status,
   }
 
+  const Icon = config.icon
+
   return (
     <span
-      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border ${config.bg} ${config.text} ${config.border}`}
+      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border ${config.classes}`}
     >
-      <span className={`w-1.5 h-1.5 rounded-full ${config.dot}`} />
-      {config.label}
+      <Icon className="w-3.5 h-3.5 shrink-0" />
+      <span>{config.label}</span>
     </span>
   )
 }
-
