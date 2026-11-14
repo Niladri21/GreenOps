@@ -61,11 +61,10 @@ export default function ResourceTable({
                 </td>
                 <td className="py-4 px-4">
                   <span
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium border ${
-                      isAws
-                        ? 'glass-pill theme-text-primary'
-                        : 'theme-emerald-badge'
-                    }`}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium border ${isAws
+                      ? 'glass-pill theme-text-primary'
+                      : 'theme-emerald-badge'
+                      }`}
                   >
                     <EnvIcon className="w-3 h-3" />
                     {item.environment}

@@ -134,22 +134,22 @@ export default function Overview({
 
   const filteredResources = normalizedQuery
     ? resources.filter(
-        (item) =>
-          item.name.toLowerCase().includes(normalizedQuery) ||
-          item.id.toLowerCase().includes(normalizedQuery) ||
-          item.environment.toLowerCase().includes(normalizedQuery) ||
-          item.type.toLowerCase().includes(normalizedQuery) ||
-          item.region.toLowerCase().includes(normalizedQuery)
-      )
+      (item) =>
+        item.name.toLowerCase().includes(normalizedQuery) ||
+        item.id.toLowerCase().includes(normalizedQuery) ||
+        item.environment.toLowerCase().includes(normalizedQuery) ||
+        item.type.toLowerCase().includes(normalizedQuery) ||
+        item.region.toLowerCase().includes(normalizedQuery)
+    )
     : resources
 
   const filteredActivities = normalizedQuery
     ? recentActivities.filter(
-        (act) =>
-          act.server.toLowerCase().includes(normalizedQuery) ||
-          act.activity.toLowerCase().includes(normalizedQuery) ||
-          act.status.toLowerCase().includes(normalizedQuery)
-      )
+      (act) =>
+        act.server.toLowerCase().includes(normalizedQuery) ||
+        act.activity.toLowerCase().includes(normalizedQuery) ||
+        act.status.toLowerCase().includes(normalizedQuery)
+    )
     : recentActivities
 
   return (
@@ -232,9 +232,8 @@ export default function Overview({
               size={68}
               strokeWidth={6}
               label="Avg RAM Utilization"
-              sublabel={`${
-                metricsOverview?.networkThroughputMbps ?? 340.5
-              } Mbps net`}
+              sublabel={`${metricsOverview?.networkThroughputMbps ?? 340.5
+                } Mbps net`}
               tone="monochrome"
               variant="dark"
             />
@@ -249,9 +248,8 @@ export default function Overview({
               sustainabilityMetrics?.estimatedEnergyKwh ?? 2350
             ).toLocaleString()}
             unit="kWh"
-            description={`Weekly estimate · ${
-              sustainabilityMetrics?.estimatedPowerKw ?? 1.68
-            } kW active draw`}
+            description={`Weekly estimate · ${sustainabilityMetrics?.estimatedPowerKw ?? 1.68
+              } kW active draw`}
             icon={Zap}
             color="emerald"
             classification={DATA_CLASSIFICATION.ESTIMATED}
@@ -265,17 +263,14 @@ export default function Overview({
               sustainabilityMetrics?.estimatedCarbonKg ?? 1645
             ).toLocaleString()}
             unit="kg CO₂e"
-            description={`Daily rate: ${
-              sustainabilityMetrics?.estimatedDailyCarbonKg ?? 2.38
-            } kg CO₂e · Grid ${
-              sustainabilityMetrics?.gridIntensityGPerKwh ?? 242
-            } g/kWh`}
+            description={`Daily rate: ${sustainabilityMetrics?.estimatedDailyCarbonKg ?? 2.38
+              } kg CO₂e · Grid ${sustainabilityMetrics?.gridIntensityGPerKwh ?? 242
+              } g/kWh`}
             icon={Leaf}
             color="emerald"
             classification={DATA_CLASSIFICATION.ESTIMATED}
-            trend={`-${
-              sustainabilityMetrics?.projectedMonthlySavingsKg ?? 46.2
-            } kg/mo potential`}
+            trend={`-${sustainabilityMetrics?.projectedMonthlySavingsKg ?? 46.2
+              } kg/mo potential`}
             trendPositive={true}
           />
 
