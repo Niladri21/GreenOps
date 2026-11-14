@@ -745,6 +745,30 @@ class SystemTelemetryPayload(BaseModel):
             "network": self.network.model_dump(mode="json") if self.network else {},
         }
 
+    def to_backend_metric_dict(self) -> Dict[str, Any]:
+        """Convert payload into backend MetricCreate format for POST /api/v1/monitoring/metrics."""
+        # Ensure server_id is formatted as a valid UUID string
+        clean_server_id = self.server_id
+        try:
+            clean_server_id = str(uuid.UUID(self.server_id))
+        except (ValueError, AttributeError):
+            # Derive deterministic UUIDv5 from server_id string if non-standard
+            clean_server_id = str(uuid.uuid5(uuid.NAMESPACE_DNS, self.server_id or "localhost"))
+
+        tx_bps = (self.network.tx_throughput_bps or 0.0) if self.network else 0.0
+        rx_bps = (self.network.rx_throughput_bps or 0.0) if self.network else 0.0
+
+        return {
+            "server_id": clean_server_id,
+            "timestamp": self.timestamp_utc.isoformat(),
+            "cpu_usage": round(self.cpu.usage_percent, 2) if self.cpu and self.cpu.usage_percent is not None else 0.0,
+            "memory_usage": round(self.memory.usage_percent, 2) if self.memory and self.memory.usage_percent is not None else 0.0,
+            "disk_usage": round(self.disk.usage_percent, 2) if self.disk and self.disk.usage_percent is not None else 0.0,
+            "network_upload_mbps": round(tx_bps / 1_000_000.0, 4),
+            "network_download_mbps": round(rx_bps / 1_000_000.0, 4),
+            "source": "actual",
+        }
+
 
 class MetricQualityStatus(str, Enum):
     """Data quality and validity classification for normalized telemetry metrics."""
