@@ -89,11 +89,10 @@ export default function Topbar({
           title="Synchronize telemetry"
         >
           <RefreshCw
-            className={`w-3.5 h-3.5 ${
-              isRefreshing
-                ? 'animate-spin text-[#16845B] dark:text-[#34D399]'
-                : ''
-            }`}
+            className={`w-3.5 h-3.5 ${isRefreshing
+              ? 'animate-spin text-[#16845B] dark:text-[#34D399]'
+              : ''
+              }`}
           />
           <span className="hidden lg:inline">Refresh</span>
         </button>
@@ -102,11 +101,10 @@ export default function Topbar({
         <button
           type="button"
           onClick={() => onSelectTab && onSelectTab('alerts')}
-          className={`relative inline-flex items-center gap-1.5 px-3 py-2 rounded-full text-xs font-medium transition-colors ${
-            activeTab === 'alerts'
-              ? 'bg-[#111312] text-white dark:bg-white dark:text-[#111312]'
-              : 'glass-pill hover:opacity-90'
-          }`}
+          className={`relative inline-flex items-center gap-1.5 px-3 py-2 rounded-full text-xs font-medium transition-colors ${activeTab === 'alerts'
+            ? 'bg-[#111312] text-white dark:bg-white dark:text-[#111312]'
+            : 'glass-pill hover:opacity-90'
+            }`}
           title="View Alerts & Notifications"
           aria-label="View Alerts and Notifications"
         >

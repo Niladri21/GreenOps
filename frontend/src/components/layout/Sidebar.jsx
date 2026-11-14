@@ -101,9 +101,8 @@ export default function Sidebar({
 
       <aside
         aria-label="Primary Sidebar Navigation"
-        className={`fixed lg:static inset-y-0 left-0 z-40 w-68 lg:w-64 p-3 lg:p-0 flex flex-col shrink-0 select-none transition-transform duration-200 ease-out ${
-          isOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
-        }`}
+        className={`fixed lg:static inset-y-0 left-0 z-40 w-68 lg:w-64 p-3 lg:p-0 flex flex-col shrink-0 select-none transition-transform duration-200 ease-out ${isOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
+          }`}
       >
         <div className="h-full glass-panel-strong rounded-[26px] flex flex-col justify-between p-4 overflow-hidden">
           {/* Brand Header */}
@@ -156,23 +155,21 @@ export default function Sidebar({
                     type="button"
                     onClick={() => handleSelect(item.id)}
                     aria-current={isActive ? 'page' : undefined}
-                    className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-full text-xs font-medium transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-[#16845B] ${
-                      isActive
-                        ? 'bg-[#111312] text-white dark:bg-white dark:text-[#111312] shadow-xs'
-                        : 'theme-text-secondary hover:bg-black/4 dark:hover:bg-white/6'
-                    }`}
+                    className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-full text-xs font-medium transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-[#16845B] ${isActive
+                      ? 'bg-[#111312] text-white dark:bg-white dark:text-[#111312] shadow-xs'
+                      : 'theme-text-secondary hover:bg-black/4 dark:hover:bg-white/6'
+                      }`}
                   >
                     <div className="flex items-center gap-3 truncate">
                       <Icon
-                        className={`w-4 h-4 shrink-0 ${
-                          isActive
-                            ? isSustainability
-                              ? 'text-[#34D399] dark:text-[#16845B]'
-                              : 'text-current'
-                            : isSustainability
+                        className={`w-4 h-4 shrink-0 ${isActive
+                          ? isSustainability
+                            ? 'text-[#34D399] dark:text-[#16845B]'
+                            : 'text-current'
+                          : isSustainability
                             ? 'text-[#16845B] dark:text-[#34D399]'
                             : 'opacity-75'
-                        }`}
+                          }`}
                       />
                       <span className="truncate">{item.label}</span>
                     </div>
@@ -180,11 +177,10 @@ export default function Sidebar({
                     <div className="flex items-center gap-1.5">
                       {item.badgeCount && (
                         <span
-                          className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
-                            isActive
-                              ? 'bg-white/20 text-white dark:bg-black/15 dark:text-[#111312]'
-                              : 'theme-emerald-badge'
-                          }`}
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${isActive
+                            ? 'bg-white/20 text-white dark:bg-black/15 dark:text-[#111312]'
+                            : 'theme-emerald-badge'
+                            }`}
                         >
                           {item.badgeCount}
                         </span>
