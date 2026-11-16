@@ -1,0 +1,19 @@
+# Core Hardware Monitoring & Metrics
+psutil>=5.9.8
+
+# Data Modeling, Validation & Settings
+pydantic>=2.6.0
+pydantic-settings>=2.2.0
+python-dotenv>=1.0.1
+
+# HTTP Communications & Networking
+requests>=2.31.0
+urllib3>=2.0.0
+
+# Numerical Processing & Time-Series Preprocessing
+numpy>=1.24.0
+pandas>=2.0.0
+
+# Unit & Integration Testing
+pytest>=8.0.0
+pytest-mock>=3.12.0

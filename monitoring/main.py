@@ -89,6 +89,33 @@ def run_standby_loop(error: ImportError) -> None:
 
 def main() -> None:
     """Entry point for running the GreenOps monitoring agent daemon."""
+    import argparse
+    from monitoring.config.settings import settings
+
+    parser = argparse.ArgumentParser(
+        prog="greenops-agent",
+        description="GreenOps Autonomous Infrastructure Monitoring Agent Daemon.",
+    )
+    parser.add_argument(
+        "--once",
+        action="store_true",
+        help="Execute a single metric harvest and dispatch cycle, then exit immediately (useful for health checks & CI/CD).",
+    )
+    parser.add_argument(
+        "--interval",
+        type=int,
+        default=None,
+        help=f"Override telemetry polling interval in seconds (default: {settings.polling_interval_seconds}s).",
+    )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"%(prog)s {getattr(settings, 'agent_version', '1.0.0')}",
+    )
+    args = parser.parse_args()
+
+    polling_interval = args.interval if args.interval and args.interval > 0 else None
+
     logger.info("Initializing GreenOps Infrastructure Monitoring Agent...")
 
     # 3 & 4. Standby Failsafe & Orchestration Wiring
@@ -98,12 +125,27 @@ def main() -> None:
         except ImportError:
             from engine.scheduler import CollectionEngine
 
-        engine = CollectionEngine()
+        engine = CollectionEngine(polling_interval=polling_interval)
     except ImportError as import_err:
         run_standby_loop(import_err)
         return
 
     register_signal_handlers(engine)
+
+    if args.once:
+        logger.info("CLI --once flag detected: Executing single test harvest cycle...")
+        sample = engine.run_once()
+        if sample:
+            logger.info(
+                "Single harvest cycle completed successfully: SampleID=%s, CPU=%s%%, Memory=%s%%",
+                sample.sample_id,
+                sample.cpu.usage_percent if sample.cpu else "N/A",
+                sample.memory.usage_percent if sample.memory else "N/A",
+            )
+            sys.exit(0)
+        else:
+            logger.error("Single harvest cycle failed to yield valid telemetry.")
+            sys.exit(1)
 
     try:
         logger.info("CollectionEngine successfully wired. Starting collection scheduler...")

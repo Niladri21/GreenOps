@@ -1,0 +1,44 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual Environments
+.venv/
+venv/
+env/
+ENV/
+
+# Environment configurations and secrets
+.env
+.env.*
+*.env
+!.env.example
+
+# Local SQLite databases and write-ahead logs
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+data/*.db
+data/*.db-wal
+data/*.db-shm
+
+# Runtime logs
+logs/
+*.log
+
+# Generated data files (keep folder placeholders)
+data/exports/*
+!data/exports/.gitkeep
+data/samples/*
+!data/samples/.gitkeep
+
+# IDE and OS metadata
+.idea/
+.vscode/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db

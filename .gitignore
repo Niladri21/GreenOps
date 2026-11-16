@@ -296,6 +296,12 @@ monitoring/.server_id
 *.sqlite3
 *.db-journal
 *.sqlite3-journal
+*.db-wal
+*.db-shm
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3-wal
+*.sqlite3-shm
 
 # Runtime telemetry spools, fallbacks, and quarantine
 **/data/spool/

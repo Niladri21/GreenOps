@@ -13,49 +13,37 @@ Covers:
     - Numerical accuracy and determinism
 """
 
-import math
-import unittest
+from __future__ import annotations
 
-try:
-    from .cloud_energy import apply_pue_overhead
-    from .estimator import (
-        EnergyEstimationError,
-        EnergyEstimationResult,
-        EnergyEstimator,
-        estimate_energy,
-        validate_energy_input,
-    )
-    from .hardware_profiles import (
-        DEFAULT_HARDWARE_PROFILES,
-        HardwarePowerProfile,
-        get_hardware_profile,
-    )
-    from .power_models import (
-        CALCULATION_METHOD_LINEAR_CPU,
-        calculate_energy_kwh,
-        calculate_linear_power_watts,
-        cpu_percentage_to_fraction,
-    )
-except ImportError:
-    from cloud_energy import apply_pue_overhead  # type: ignore[no-redef]
-    from estimator import (  # type: ignore[no-redef]
-        EnergyEstimationError,
-        EnergyEstimationResult,
-        EnergyEstimator,
-        estimate_energy,
-        validate_energy_input,
-    )
-    from hardware_profiles import (  # type: ignore[no-redef]
-        DEFAULT_HARDWARE_PROFILES,
-        HardwarePowerProfile,
-        get_hardware_profile,
-    )
-    from power_models import (  # type: ignore[no-redef]
-        CALCULATION_METHOD_LINEAR_CPU,
-        calculate_energy_kwh,
-        calculate_linear_power_watts,
-        cpu_percentage_to_fraction,
-    )
+import math
+import sys
+import unittest
+from pathlib import Path
+
+# Ensure repository root is on sys.path
+_REPO_ROOT = str(Path(__file__).resolve().parents[2])
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+
+from optimization.energy.cloud_energy import apply_pue_overhead
+from optimization.energy.estimator import (
+    EnergyEstimationError,
+    EnergyEstimationResult,
+    EnergyEstimator,
+    estimate_energy,
+    validate_energy_input,
+)
+from optimization.energy.hardware_profiles import (
+    DEFAULT_HARDWARE_PROFILES,
+    HardwarePowerProfile,
+    get_hardware_profile,
+)
+from optimization.energy.power_models import (
+    CALCULATION_METHOD_LINEAR_CPU,
+    calculate_energy_kwh,
+    calculate_linear_power_watts,
+    cpu_percentage_to_fraction,
+)
 
 
 class TestEnergyEstimationEngine(unittest.TestCase):
@@ -183,7 +171,6 @@ class TestEnergyEstimationEngine(unittest.TestCase):
             duration_hours=2.0,
             server_type="compute_intensive",
         )
-        # P = 120 + (350 - 120) * 0.5 = 235 W; E = (235 * 2) / 1000 = 0.47 kWh
         self.assertEqual(res_builtin["estimated_power_watts"], 235.0)
         self.assertEqual(res_builtin["energy_kwh"], 0.47)
 
@@ -202,7 +189,6 @@ class TestEnergyEstimationEngine(unittest.TestCase):
             server_type="gpu_node_a100",
         )
         self.assertIsInstance(res_custom, EnergyEstimationResult)
-        # P = 300 + (1100 - 300) * 0.25 = 500 W; E = (500 * 4) / 1000 = 2.0 kWh
         self.assertEqual(res_custom.estimated_power_watts, 500.0)
         self.assertEqual(res_custom.energy_kwh, 2.0)
 
@@ -387,10 +373,6 @@ class TestEnergyEstimationEngine(unittest.TestCase):
             "max_power_watts": 225.5,
             "duration_hours": 2.5,
         }
-        # Manual formula:
-        # U = 0.333333
-        # P = 75.5 + (225.5 - 75.5) * 0.333333 = 75.5 + 150.0 * 0.333333 = 125.49995 W
-        # E = (125.49995 * 2.5) / 1000 = 0.313749875 kWh
         first_run = estimate_energy(payload)
         second_run = estimate_energy(payload)
 
@@ -412,4 +394,3 @@ class TestEnergyEstimationEngine(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
-

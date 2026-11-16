@@ -149,6 +149,29 @@ class TestResourceContractValidation:
         assert is_valid is False
         assert "Invalid AWS EC2 instance ID" in str(err)
 
+        # DiscoveredResource validation method test
+        disc_valid = DiscoveredResource(
+            resource_id="i-0123456789abcdef0",
+            resource_type="ec2_instance",
+            source="cloud",
+            provider="aws",
+            resource_name="web-01",
+        )
+        is_valid, err = disc_valid.validate_resource_identity()
+        assert is_valid is True
+        assert err is None
+
+        disc_invalid = DiscoveredResource(
+            resource_id="not-an-ec2-id",
+            resource_type="ec2_instance",
+            source="cloud",
+            provider="aws",
+            resource_name="web-01",
+        )
+        is_valid, err = disc_invalid.validate_resource_identity()
+        assert is_valid is False
+        assert "Invalid AWS EC2 instance ID" in str(err)
+
 
 class TestCommonTelemetryModelValidation:
     """Tests for Phase 1C Common Telemetry Model & Data Integrity."""
@@ -255,6 +278,33 @@ class TestCommonTelemetryModelValidation:
                 resource_id="srv-bad-neginf",
                 timestamp=now,
                 metrics={"cpu_utilization_percent": float("-inf")},
+            )
+
+    def test_rejection_of_invalid_percentage_and_negative_capacity(self) -> None:
+        """CommonTelemetryPayload must reject percentages outside [0, 100] and negative capacities."""
+        now = datetime.now(timezone.utc)
+        # Percentage > 100
+        with pytest.raises(ValidationError, match="is out of bounds"):
+            CommonTelemetryPayload(
+                resource_id="srv-01",
+                timestamp=now,
+                metrics={"cpu_utilization_percent": 145.0},
+            )
+
+        # Percentage < 0
+        with pytest.raises(ValidationError, match="is out of bounds"):
+            CommonTelemetryPayload(
+                resource_id="srv-01",
+                timestamp=now,
+                metrics={"cpu_utilization_percent": -5.0},
+            )
+
+        # Negative memory capacity
+        with pytest.raises(ValidationError, match="cannot be negative"):
+            CommonTelemetryPayload(
+                resource_id="srv-01",
+                timestamp=now,
+                metrics={"memory_total_bytes": -1024.0},
             )
 
     def test_utc_timestamp_normalization(self) -> None:

@@ -248,6 +248,24 @@ class Settings(BaseSettings):
     )
 
     # ==========================================
+    # 3b. Internal Prometheus Exposition Server
+    # ==========================================
+    metrics_server_enabled: bool = Field(
+        default=False,
+        description="Whether to run the internal Prometheus /metrics HTTP exposition server.",
+    )
+    metrics_server_host: str = Field(
+        default="0.0.0.0",
+        description="Bind host IP address for internal Prometheus metrics server.",
+    )
+    metrics_server_port: int = Field(
+        default=9101,
+        ge=1,
+        le=65535,
+        description="TCP port for internal Prometheus metrics server (default: 9101).",
+    )
+
+    # ==========================================
     # 4. Collector Feature Toggles
     # ==========================================
     collection_enabled: bool = Field(

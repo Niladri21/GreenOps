@@ -86,7 +86,10 @@ class TelemetryFeatureExtractor:
         # 1. Temporal Features (cyclical & calendar)
         if temporal and "timestamp_utc" in data.columns:
             ts = data["timestamp_utc"]
-            dow = getattr(ts.dt, "day_of_week", getattr(ts.dt, "dayofweek", None))
+            try:
+                dow = ts.dt.day_of_week
+            except AttributeError:
+                dow = ts.dt.dayofweek
             new_cols["hour_of_day"] = ts.dt.hour
             new_cols["day_of_week"] = dow
             new_cols["is_weekend"] = dow.isin([5, 6]).astype(int)

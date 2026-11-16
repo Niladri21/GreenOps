@@ -121,6 +121,19 @@ class CollectionEngine:
         self._shutdown_event: threading.Event = threading.Event()
         self.is_running: bool = False
 
+        # Internal Prometheus /metrics exposition server
+        self.metrics_server: Optional[object] = None
+        if getattr(settings, "metrics_server_enabled", False):
+            try:
+                from monitoring.services.metrics_server import PrometheusMetricsServer
+                self.metrics_server = PrometheusMetricsServer(
+                    host=getattr(settings, "metrics_server_host", "0.0.0.0"),
+                    port=getattr(settings, "metrics_server_port", 9101),
+                )
+                self.metrics_server.start()
+            except Exception as ms_exc:
+                logger.warning("Failed to start internal Prometheus metrics server: %s", ms_exc)
+
     def _harvest_cycle(self) -> Optional[SystemTelemetryPayload]:
         """Harvest metrics from all collectors with safe fallbacks for missing sensors.
 
@@ -266,6 +279,13 @@ class CollectionEngine:
                         )
             except Exception as prom_harvest_exc:
                 logger.warning("Prometheus harvest cycle encountered error: %s", prom_harvest_exc)
+
+        # Update internal Prometheus metrics server cache
+        if self.metrics_server is not None and hasattr(self.metrics_server, "update_sample"):
+            try:
+                self.metrics_server.update_sample(payload, buffer_depth=len(self.buffer))
+            except Exception as upd_exc:
+                logger.debug("Metrics server sample update: %s", upd_exc)
 
         return payload
 
@@ -428,6 +448,14 @@ class CollectionEngine:
             elapsed = time.monotonic() - cycle_start
             sleep_duration = max(2.0, self.polling_interval - elapsed)
 
+            # Periodic WAL log compaction for flash-constrained edge targets
+            try:
+                from monitoring.storage.outbox import SQLiteOutbox
+                outbox = SQLiteOutbox()
+                outbox.checkpoint_wal("PASSIVE")
+            except Exception as wal_exc:
+                logger.debug("Idle WAL checkpoint pass: %s", wal_exc)
+
             # Responsive shutdown wait
             if self._shutdown_event.wait(timeout=sleep_duration):
                 break
@@ -446,7 +474,26 @@ class CollectionEngine:
         self.is_running = False
         logger.info("GreenOps CollectionEngine halted cleanly.")
 
+    def run_once(self) -> Optional[SystemTelemetryPayload]:
+        """Execute a single collection harvest and export cycle and return the payload."""
+        logger.info("Executing single collection harvest and export cycle...")
+        payload = self._harvest_cycle()
+        self._transmit_cycle()
+        # Update internal Prometheus metrics server cache
+        if self.metrics_server is not None and hasattr(self.metrics_server, "update_sample"):
+            try:
+                self.metrics_server.update_sample(payload, buffer_depth=len(self.buffer))
+            except Exception as upd_exc:
+                logger.debug("Metrics server sample update: %s", upd_exc)
+
+        return payload
+
     def stop(self) -> None:
         """Signal the engine to terminate gracefully."""
         logger.info("Stopping CollectionEngine...")
         self._shutdown_event.set()
+        if self.metrics_server is not None and hasattr(self.metrics_server, "stop"):
+            try:
+                self.metrics_server.stop()
+            except Exception as ms_stop_exc:
+                logger.debug("Metrics server stop: %s", ms_stop_exc)

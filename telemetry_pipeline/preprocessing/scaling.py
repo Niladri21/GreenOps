@@ -12,6 +12,7 @@ inverse_transform) with pure NumPy/Pandas mathematical fallbacks and state seria
 from __future__ import annotations
 
 import logging
+import warnings
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
@@ -63,7 +64,8 @@ class StandardScaler(BaseScaler):
         else:
             arr = np.asarray(X, dtype=float)
 
-        with np.errstate(all="ignore"):
+        with np.errstate(all="ignore"), warnings.catch_warnings():
+            warnings.simplefilter("ignore", category=RuntimeWarning)
             all_nan = np.all(np.isnan(arr), axis=0)
             raw_mean = np.nanmean(arr, axis=0) if self.with_mean else np.zeros(arr.shape[1])
             self.mean_ = np.where(all_nan, 0.0, raw_mean)

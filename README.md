@@ -43,11 +43,15 @@ GreenOps/
 │   │   ├── csv_exporter.py     # Primary local historical CSV exporter
 │   │   ├── file_exporter.py    # Local fallback JSONL spooler
 │   │   └── http_exporter.py    # Authenticated HTTPS batch exporter
-│   └── tests/                  # 137-test automated verification suite
-├── backend/                    # Backend API service (planned / placeholder)
-├── frontend/                   # Web user interface (planned / placeholder)
-├── ml/                         # Machine learning modeling (planned / placeholder)
-└── optimization/               # Resource right-sizing and green scheduling (planned)
+│   ├── services/               # Telemetry network clients, retry managers, and rate limiters
+│   ├── storage/                # Durable SQLite Outbox with Write-Ahead Logging (WAL)
+│   └── tests/                  # 183-test automated monitoring verification suite
+├── telemetry_pipeline/         # Data engineering, cleaning, normalization & feature extraction (28 tests)
+├── optimization/               # Energy estimation, carbon tracking & scheduling (38 tests)
+├── ml_engine/                  # Real-time machine learning inference & forecasting (35 tests)
+├── greenops-monitor/           # Modular infrastructure monitoring agent (38 tests)
+├── backend/                    # Central REST API service & database models
+└── frontend/                   # Web user interface dashboard
 ```
 
 ---
@@ -68,24 +72,39 @@ cd GreenOps
 
 # Create and activate virtual environment
 python -m venv venv
-.\venv\Scripts\activate      # Windows (PowerShell)
+.\venv\Scripts\Activate.ps1    # Windows (PowerShell)
 # or source venv/bin/activate  # Linux
 
-# Install dependencies
-pip install -r requirements.txt
+# Install core runtime dependencies
+python -m pip install -r requirements.txt
+
+# (Optional) Install development and test dependencies
+python -m pip install -r requirements-dev.txt
+
+# (Optional) Install AWS CloudWatch / EC2 integration dependencies
+python -m pip install -r requirements-aws.txt
+
+# Register unified CLI executable (greenops-agent)
+python -m pip install --no-build-isolation -e . --no-deps
 
 # Configure environment
 cp .env.example .env
 ```
 
-### Running the Monitoring Agent
+### Verification & Running the Monitoring Agent
 
-```bash
-# Run using root entry point
-python main.py
+```powershell
+# Verify dependency consistency & run test suite
+python -m pip check
+python -m pytest -q
 
-# Or run directly via monitoring module
-python -m monitoring.main
+# Run one-shot collection test (verifies sensor harvesting and CSV export)
+greenops-agent --once
+# or: python main.py --once
+
+# Run the monitoring daemon
+greenops-agent
+# or: python main.py
 ```
 
 ---

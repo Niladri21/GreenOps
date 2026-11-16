@@ -16,9 +16,26 @@ import re
 import uuid
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+
+class ProviderType(str, Enum):
+    """Supported infrastructure platform providers."""
+
+    AWS = "aws"
+    ONPREM = "onprem"
+    LOCAL = "local"
+    AZURE = "azure"
+    GCP = "gcp"
+
+
+class EnvironmentType(str, Enum):
+    """Infrastructure environment classifications."""
+
+    CLOUD = "cloud"
+    ONPREMISES = "onpremises"
 
 
 class CollectorErrorCategory(str, Enum):
@@ -127,6 +144,16 @@ class DiscoveredResource(BaseModel):
         default_factory=dict,
         description="Arbitrary provider-specific metadata (e.g. instance_type, tags, hypervisor).",
     )
+
+    def validate_resource_identity(self) -> Tuple[bool, Optional[str]]:
+        """Validate resource identifier against platform rules."""
+        clean_id = self.resource_id.strip() if self.resource_id else ""
+        if not clean_id:
+            return False, "Resource identifier cannot be empty."
+        if self.provider.lower() in ("aws", "cloud") and self.resource_type in ("ec2_instance", "virtual_machine"):
+            if not re.match(r"^i-[0-9a-f]{8,17}$", clean_id):
+                return False, f"Invalid AWS EC2 instance ID '{clean_id}'. Expected format '^i-[0-9a-f]{{8,17}}$'."
+        return True, None
 
 
 class CollectorResult(BaseModel):
@@ -1072,6 +1099,14 @@ class CommonTelemetryPayload(BaseModel):
                     raise ValueError(
                         f"Metric '{metric_name}' value cannot be NaN or Infinity. "
                         "Set value=None and record diagnostic in quality."
+                    )
+                if ("percent" in metric_name or "_pct" in metric_name) and not (0.0 <= val <= 100.0):
+                    raise ValueError(
+                        f"Metric '{metric_name}' percentage value {val} is out of bounds [0.0, 100.0]."
+                    )
+                if (metric_name.endswith(("_bytes", "_count", "_cores", "_packets")) or "bytes_per_sec" in metric_name) and val < 0.0:
+                    raise ValueError(
+                        f"Metric '{metric_name}' capacity/counter value {val} cannot be negative."
                     )
         return v
 
