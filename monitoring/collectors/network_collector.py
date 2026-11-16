@@ -171,10 +171,10 @@ class NetworkCollector(BaseCollector):
                 cur_recv = int(max(0, io.bytes_recv))
                 pkt_sent = int(max(0, io.packets_sent))
                 pkt_recv = int(max(0, io.packets_recv))
-                err_in = int(max(0, io.errin))
-                err_out = int(max(0, io.errout))
-                drop_in = int(max(0, io.dropin))
-                drop_out = int(max(0, io.dropout))
+                err_in = int(max(0, getattr(io, "errin", 0)))
+                err_out = int(max(0, getattr(io, "errout", 0)))
+                drop_in = int(max(0, getattr(io, "dropin", 0)))
+                drop_out = int(max(0, getattr(io, "dropout", 0)))
 
                 # Accumulate system-wide totals
                 total_bytes_sent += cur_sent

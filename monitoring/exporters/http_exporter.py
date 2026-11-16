@@ -28,24 +28,11 @@ from monitoring.formatters.telemetry import (
 
 logger = logging.getLogger("greenops.monitoring.exporters.http")
 
-# Status codes that represent transient network or load issues and MUST be retried
-RETRYABLE_STATUS_CODES: Set[int] = {
-    408,  # Request Timeout
-    429,  # Too Many Requests / Rate Limited
-    500,  # Internal Server Error
-    502,  # Bad Gateway
-    503,  # Service Unavailable
-    504,  # Gateway Timeout
-}
-
-# Status codes that represent client/contract faults and MUST NOT be retried
-NON_RETRYABLE_STATUS_CODES: Set[int] = {
-    400,  # Bad Request (malformed telemetry)
-    401,  # Unauthorized (invalid or expired credentials)
-    403,  # Forbidden (insufficient permissions)
-    404,  # Not Found (invalid endpoint path)
-    422,  # Unprocessable Entity (schema validation failure)
-}
+from monitoring.services.retry_manager import (
+    NON_RETRYABLE_STATUS_CODES,
+    RETRYABLE_STATUS_CODES,
+    RetryManager,
+)
 
 
 class BatchDeliveryResult:
@@ -155,6 +142,14 @@ class HTTPExporter(BaseExporter):
             }
         )
 
+        # Shared Retry Manager
+        self.retry_manager: RetryManager = RetryManager(
+            max_retries=self.max_retries,
+            backoff_base=self.backoff_base,
+            backoff_max=self.backoff_max,
+            jitter=True,
+        )
+
         # Inject configured authentication header
         self._apply_authentication_headers()
 
@@ -213,36 +208,12 @@ class HTTPExporter(BaseExporter):
         header_val = response.headers.get("Retry-After")
         if not header_val:
             return None
-
-        # Format 1: Integer seconds (e.g. "120")
-        try:
-            sec = float(header_val.strip())
-            return max(0.0, sec)
-        except ValueError:
-            pass
-
-        # Format 2: HTTP-date (e.g. "Wed, 21 Oct 2026 07:28:00 GMT")
-        try:
-            target_dt = parsedate_to_datetime(header_val)
-            diff = (target_dt.timestamp() - time.time())
-            return max(0.0, diff)
-        except Exception:
-            return None
+        return RetryManager._parse_retry_after(header_val)
 
     def _calculate_backoff_delay(self, attempt: int, response: Optional[requests.Response] = None) -> float:
-        """Compute exponential backoff delay with randomized full jitter."""
-        if response is not None:
-            server_delay = self._parse_retry_after(response)
-            if server_delay is not None:
-                return min(server_delay, self.backoff_max)
-
-        # Exponential backoff: base * 2^attempt
-        nominal_delay = self.backoff_base * (2.0 ** attempt)
-        capped_delay = min(nominal_delay, self.backoff_max)
-
-        # Full randomized jitter: uniform(0.5, 1.5) around nominal
-        jittered = capped_delay * random.uniform(0.5, 1.5)
-        return min(max(0.5, jittered), self.backoff_max)
+        """Compute exponential backoff delay delegating to shared RetryManager."""
+        retry_after = response.headers.get("Retry-After") if response is not None else None
+        return self.retry_manager.compute_backoff(attempt + 1, retry_after_header=retry_after)
 
     def export(
         self,

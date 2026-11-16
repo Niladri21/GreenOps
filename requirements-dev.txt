@@ -1,0 +1,3 @@
+# GreenOps Monitoring Agent - Development & Test Dependencies
+-r requirements.txt
+pytest>=7.4.0,<10.0.0
