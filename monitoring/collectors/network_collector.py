@@ -201,8 +201,28 @@ class NetworkCollector(BaseCollector):
                         delta_recv = cur_recv - prev["bytes_recv"]
 
                         # Handle counter wraps or network interface resets gracefully
-                        tx_bps = float(delta_sent / elapsed) if delta_sent >= 0 else 0.0
-                        rx_bps = float(delta_recv / elapsed) if delta_recv >= 0 else 0.0
+                        if delta_sent < 0:
+                            self.logger.warning(
+                                "Counter discontinuity detected on interface %s (bytes_sent dropped from %d to %d). Resetting baseline.",
+                                nic,
+                                prev["bytes_sent"],
+                                cur_sent,
+                            )
+                            tx_bps = 0.0
+                        else:
+                            tx_bps = float(delta_sent / elapsed)
+
+                        if delta_recv < 0:
+                            self.logger.warning(
+                                "Counter discontinuity detected on interface %s (bytes_recv dropped from %d to %d). Resetting baseline.",
+                                nic,
+                                prev["bytes_recv"],
+                                cur_recv,
+                            )
+                            rx_bps = 0.0
+                        else:
+                            rx_bps = float(delta_recv / elapsed)
+
                         total_bps = tx_bps + rx_bps
 
                         if accumulated_tx_throughput is None:
@@ -211,15 +231,21 @@ class NetworkCollector(BaseCollector):
                         else:
                             accumulated_tx_throughput += tx_bps
                             accumulated_rx_throughput += rx_bps
+
+                        # Update state for this interface after valid calculation window
+                        self._interfaces_state[nic] = {
+                            "bytes_sent": cur_sent,
+                            "bytes_recv": cur_recv,
+                            "timestamp": now,
+                        }
                 else:
                     self.logger.debug("Newly discovered network interface: %s", nic)
-
-                # Update state for this interface
-                self._interfaces_state[nic] = {
-                    "bytes_sent": cur_sent,
-                    "bytes_recv": cur_recv,
-                    "timestamp": now,
-                }
+                    # Initialize baseline for new interface; throughput remains None on first reading
+                    self._interfaces_state[nic] = {
+                        "bytes_sent": cur_sent,
+                        "bytes_recv": cur_recv,
+                        "timestamp": now,
+                    }
 
                 # Link information
                 nic_stat = if_stats.get(nic)

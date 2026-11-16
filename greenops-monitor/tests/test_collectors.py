@@ -121,3 +121,35 @@ class TestSystemCollector:
         stats = collector.collect()
         assert stats is not None
         assert stats.server_id == test_uuid
+
+    def test_collect_dict_outputs_across_collectors(self) -> None:
+        """Verify collect_dict outputs dictionaries matching prompt specifications."""
+        cpu_d = CPUCollector().collect_dict()
+        assert cpu_d is not None
+        assert "utilization_percent" in cpu_d
+        assert "physical_cores" in cpu_d
+        assert "logical_cores" in cpu_d
+
+        mem_d = MemoryCollector().collect_dict()
+        assert mem_d is not None
+        assert "total_bytes" in mem_d
+        assert "used_bytes" in mem_d
+        assert "available_bytes" in mem_d
+        assert "utilization_percent" in mem_d
+
+        disk_d = DiskCollector().collect_dict()
+        assert disk_d is not None
+        assert "total_bytes" in disk_d
+        assert "used_bytes" in disk_d
+        assert "free_bytes" in disk_d
+        assert "utilization_percent" in disk_d
+        assert "mount_point" in disk_d
+
+        sys_d = SystemCollector().collect_dict()
+        assert sys_d is not None
+        assert "server_id" in sys_d
+        assert "hostname" in sys_d
+        assert "operating_system" in sys_d
+        assert "os_version" in sys_d
+        assert "uptime_seconds" in sys_d
+        assert "timestamp_utc" in sys_d

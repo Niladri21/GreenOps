@@ -43,3 +43,15 @@ class MemoryCollector:
         except Exception as exc:
             logger.error(f"Memory collection failure: {exc}", exc_info=True)
             return None
+
+    def collect_dict(self) -> Optional[dict]:
+        """Harvest physical RAM telemetry and return as a standardized dictionary."""
+        stats = self.collect()
+        if not stats:
+            return None
+        return {
+            "total_bytes": stats.total_bytes,
+            "used_bytes": stats.used_bytes,
+            "available_bytes": stats.available_bytes,
+            "utilization_percent": stats.usage_percent,
+        }

@@ -28,6 +28,7 @@ class SystemCollector:
         self.server_id: str = get_or_create_server_id(explicit_server_id)
         self.hostname: str = socket.gethostname() or platform.node() or "unknown-host"
         self.operating_system: str = platform.system().lower() or "unknown"
+        self.os_version: Optional[str] = platform.version() or platform.release() or None
 
     def collect(self) -> Optional[SystemStats]:
         """Harvest system identity, boot time, and host uptime.
@@ -51,9 +52,26 @@ class SystemCollector:
                 server_id=self.server_id,
                 hostname=self.hostname,
                 operating_system=self.operating_system,
+                os_version=self.os_version,
                 boot_time_utc=boot_time_utc,
                 uptime_seconds=uptime_seconds,
+                timestamp_utc=datetime.now(timezone.utc),
             )
         except Exception as exc:
             logger.error(f"Operational failure during system stats collection: {exc}", exc_info=True)
             return None
+
+    def collect_dict(self) -> Optional[dict]:
+        """Harvest host system metadata and return as a standardized dictionary."""
+        stats = self.collect()
+        if not stats:
+            return None
+        return {
+            "server_id": stats.server_id,
+            "hostname": stats.hostname,
+            "operating_system": stats.operating_system,
+            "os_version": stats.os_version,
+            "boot_time": stats.boot_time_utc.isoformat() if stats.boot_time_utc else None,
+            "uptime_seconds": stats.uptime_seconds,
+            "timestamp_utc": stats.timestamp_utc.isoformat() if stats.timestamp_utc else None,
+        }

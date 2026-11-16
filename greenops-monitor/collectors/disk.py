@@ -39,3 +39,16 @@ class DiskCollector:
         except Exception as exc:
             logger.error(f"Disk collection failure: {exc}", exc_info=True)
             return None
+
+    def collect_dict(self) -> Optional[dict]:
+        """Harvest primary disk capacity telemetry and return as a standardized dictionary."""
+        stats = self.collect()
+        if not stats:
+            return None
+        return {
+            "total_bytes": stats.total_bytes,
+            "used_bytes": stats.used_bytes,
+            "free_bytes": stats.free_bytes,
+            "utilization_percent": stats.usage_percent,
+            "mount_point": stats.mount_point,
+        }
