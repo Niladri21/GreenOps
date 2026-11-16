@@ -7,18 +7,23 @@ export default function ErrorMessage({
   onRetry,
 }) {
   return (
-    <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-200 flex items-start justify-between gap-3">
+    <div className="glass-panel p-5 border-red-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
       <div className="flex items-start gap-3">
-        <AlertCircle className="w-5 h-5 text-rose-400 mt-0.5 shrink-0" />
+        <div className="p-2 rounded-xl bg-red-500/15 border border-red-500/30 text-red-700 dark:text-red-300 shrink-0">
+          <AlertCircle className="w-5 h-5" />
+        </div>
         <div>
-          <h4 className="text-sm font-semibold text-rose-300">{title}</h4>
-          <p className="text-xs text-rose-200/80 mt-1">{message}</p>
+          <h4 className="text-sm font-semibold theme-text-primary">{title}</h4>
+          <p className="text-xs theme-text-secondary mt-1 leading-relaxed">
+            {message}
+          </p>
         </div>
       </div>
       {onRetry && (
         <button
+          type="button"
           onClick={onRetry}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-rose-100 text-xs font-medium transition-colors"
+          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#111312] text-white dark:bg-white dark:text-[#111312] text-xs font-medium transition-colors self-start sm:self-center shrink-0"
         >
           <RefreshCw className="w-3.5 h-3.5" />
           Retry
@@ -27,4 +32,3 @@ export default function ErrorMessage({
     </div>
   )
 }
-

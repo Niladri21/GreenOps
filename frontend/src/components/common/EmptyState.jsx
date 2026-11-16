@@ -9,16 +9,19 @@ export default function EmptyState({
   onAction,
 }) {
   return (
-    <div className="flex flex-col items-center justify-center p-12 text-center rounded-xl bg-[#101827] border border-slate-800">
-      <div className="p-3 rounded-full bg-slate-800/80 text-slate-400 mb-3">
-        <Icon className="w-6 h-6" />
+    <div className="glass-subpanel flex flex-col items-center justify-center p-10 text-center">
+      <div className="p-3.5 rounded-2xl glass-pill theme-text-primary mb-3">
+        <Icon className="w-5 h-5" />
       </div>
-      <h3 className="text-sm font-semibold text-white">{title}</h3>
-      <p className="text-xs text-slate-400 max-w-sm mt-1">{description}</p>
+      <h3 className="text-sm font-semibold theme-text-primary">{title}</h3>
+      <p className="text-xs theme-text-secondary max-w-md mt-1.5 leading-relaxed">
+        {description}
+      </p>
       {actionLabel && onAction && (
         <button
+          type="button"
           onClick={onAction}
-          className="mt-4 px-4 py-2 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 text-xs font-medium border border-emerald-500/20 transition-colors"
+          className="mt-4 px-4 py-2 rounded-full bg-[#111312] text-white dark:bg-white dark:text-[#111312] text-xs font-medium transition-colors"
         >
           {actionLabel}
         </button>
@@ -26,4 +29,3 @@ export default function EmptyState({
     </div>
   )
 }
-

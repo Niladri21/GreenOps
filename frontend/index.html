@@ -4,11 +4,26 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/vite.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>GreenOps Dashboard</title>
+    <title>GreenOps — Infrastructure & Sustainability Platform</title>
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem('greenops-theme') || 'system';
+          var systemDark =
+            window.matchMedia &&
+            window.matchMedia('(prefers-color-scheme: dark)').matches;
+          var isDark =
+            saved === 'dark' || (saved === 'system' && systemDark);
+          document.documentElement.classList.toggle('dark', isDark);
+          document.documentElement.dataset.theme = isDark ? 'dark' : 'light';
+        } catch (e) {
+          // Fallback safely if localStorage is blocked
+        }
+      })();
+    </script>
   </head>
-  <body class="bg-slate-900 text-slate-100 min-h-screen">
+  <body class="min-h-screen antialiased">
     <div id="root"></div>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>
-

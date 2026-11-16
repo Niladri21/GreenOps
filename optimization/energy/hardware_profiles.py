@@ -22,6 +22,7 @@ class HardwarePowerProfile:
 
     profile_name: str
     idle_power_watts: float
+    
     max_power_watts: float
     description: str = ""
 
