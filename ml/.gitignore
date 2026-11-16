@@ -1,0 +1,16 @@
+# ==============================================================================
+# GreenOps ML Local Git Rules
+# Overrides root .gitignore strictly for the 7 approved production model artifacts
+# ==============================================================================
+
+# Explicitly re-include required production model artifacts & metadata
+!artifacts/anomaly/isolation_forest_pipeline.joblib
+!artifacts/anomaly/model_metadata.json
+!artifacts/forecasting/cpu_forecaster.joblib
+!artifacts/forecasting/forecasting_metadata.json
+!artifacts/workload_classification/
+!artifacts/workload_classification/.gitkeep
+!artifacts/workload_classification/kmeans_model.joblib
+!artifacts/workload_classification/scaler.joblib
+!artifacts/workload_classification/clustering_metadata.json
+

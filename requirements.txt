@@ -1,0 +1,13 @@
+# GreenOps Monitoring Agent - Production Dependencies
+psutil>=5.9.0,<8.0.0
+pydantic>=2.5.0,<3.0.0
+pydantic-settings>=2.1.0,<3.0.0
+requests>=2.31.0,<3.0.0
+
+# Machine Learning & Data Preprocessing Dependencies
+pandas>=2.1.0,<3.0.0
+numpy>=1.26.0,<3.0.0
+
+# Development, Linting & Testing Dependencies
+pytest>=7.4.0,<10.0.0
+

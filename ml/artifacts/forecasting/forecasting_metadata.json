@@ -1,0 +1,283 @@
+{
+  "model_type": "RandomForestRegressor",
+  "cpu_model_version": "rf-cpu-codef-v1.0.0",
+  "ram_model_version": "rf-ram-codef-v1.0.0",
+  "created_at": "2026-11-11T08:07:02.007404+00:00",
+  "dataset_name": "CODEF",
+  "experiments_used": [
+    "Experiment_1",
+    "Experiment_2",
+    "Experiment_3"
+  ],
+  "target_variables": {
+    "cpu_forecaster": "target_cpu_15m (%)",
+    "ram_forecaster": "target_ram_15m (GiB)"
+  },
+  "forecast_horizon_minutes": 15,
+  "forecast_horizon_seconds": 900,
+  "observed_sampling_intervals_sec": [
+    5.0,
+    30.0
+  ],
+  "horizon_steps_by_interval": {
+    "30s": 30,
+    "5s": 180
+  },
+  "feature_names": [
+    "cpu_utilization_pct",
+    "mem_used_gib",
+    "cpu_utilization_pct_lag_30s",
+    "cpu_utilization_pct_lag_60s",
+    "cpu_utilization_pct_lag_180s",
+    "cpu_utilization_pct_lag_300s",
+    "cpu_utilization_pct_roll_mean_60s",
+    "cpu_utilization_pct_roll_std_60s",
+    "cpu_utilization_pct_roll_min_60s",
+    "cpu_utilization_pct_roll_max_60s",
+    "cpu_utilization_pct_roll_mean_300s",
+    "cpu_utilization_pct_roll_std_300s",
+    "cpu_utilization_pct_roll_min_300s",
+    "cpu_utilization_pct_roll_max_300s",
+    "cpu_utilization_pct_roll_mean_600s",
+    "cpu_utilization_pct_roll_std_600s",
+    "cpu_utilization_pct_roll_min_600s",
+    "cpu_utilization_pct_roll_max_600s",
+    "mem_used_gib_lag_30s",
+    "mem_used_gib_lag_60s",
+    "mem_used_gib_lag_180s",
+    "mem_used_gib_lag_300s",
+    "mem_used_gib_roll_mean_60s",
+    "mem_used_gib_roll_std_60s",
+    "mem_used_gib_roll_min_60s",
+    "mem_used_gib_roll_max_60s",
+    "mem_used_gib_roll_mean_300s",
+    "mem_used_gib_roll_std_300s",
+    "mem_used_gib_roll_min_300s",
+    "mem_used_gib_roll_max_300s",
+    "mem_used_gib_roll_mean_600s",
+    "mem_used_gib_roll_std_600s",
+    "mem_used_gib_roll_min_600s",
+    "mem_used_gib_roll_max_600s",
+    "hour_sin",
+    "hour_cos",
+    "day_sin",
+    "day_cos"
+  ],
+  "split_time_ranges": {
+    "train": {
+      "runs": 85,
+      "rows": 35217,
+      "start": "2025-06-02T23:12:30",
+      "end_target": "2025-08-30T18:55:00",
+      "experiments": [
+        "Experiment_1",
+        "Experiment_2",
+        "Experiment_3"
+      ]
+    },
+    "validation": {
+      "runs": 17,
+      "rows": 7697,
+      "start": "2025-08-30T19:10:00",
+      "end_target": "2025-08-31T03:25:00",
+      "experiments": [
+        "Experiment_3"
+      ]
+    },
+    "test": {
+      "runs": 28,
+      "rows": 12426,
+      "start": "2025-08-31T03:25:00",
+      "end_target": "2025-08-31T18:03:30",
+      "experiments": [
+        "Experiment_3"
+      ]
+    }
+  },
+  "hyperparameters": {
+    "cpu_forecaster": {
+      "n_estimators": 100,
+      "max_depth": 16,
+      "min_samples_leaf": 5,
+      "max_features": "sqrt",
+      "random_state": 42,
+      "n_jobs": 1
+    },
+    "ram_forecaster": {
+      "n_estimators": 100,
+      "max_depth": 8,
+      "min_samples_leaf": 5,
+      "max_features": "sqrt",
+      "random_state": 42,
+      "n_jobs": 1
+    }
+  },
+  "evaluation_metrics": {
+    "validation_trials": {
+      "cpu": [
+        {
+          "max_depth": 8,
+          "val_rmse": 11.135486,
+          "val_mae": 7.273235
+        },
+        {
+          "max_depth": 12,
+          "val_rmse": 11.188037,
+          "val_mae": 7.399892
+        },
+        {
+          "max_depth": 16,
+          "val_rmse": 11.059,
+          "val_mae": 7.430511
+        }
+      ],
+      "ram": [
+        {
+          "max_depth": 8,
+          "val_rmse": 0.128384,
+          "val_mae": 0.080892
+        },
+        {
+          "max_depth": 12,
+          "val_rmse": 0.142559,
+          "val_mae": 0.091237
+        },
+        {
+          "max_depth": 16,
+          "val_rmse": 0.13065,
+          "val_mae": 0.080587
+        }
+      ]
+    },
+    "validation_evaluation": {
+      "cpu": {
+        "target": "cpu_utilization_pct_15m",
+        "unit": "%",
+        "persistence_baseline": {
+          "n_samples": 7697,
+          "target_mean": 18.021531,
+          "target_std": 14.526801,
+          "mae": 8.499664,
+          "rmse": 13.636935,
+          "r2": 0.118761
+        },
+        "random_forest": {
+          "n_samples": 7697,
+          "target_mean": 18.021531,
+          "target_std": 14.526801,
+          "mae": 7.430511,
+          "rmse": 11.059,
+          "r2": 0.420449
+        },
+        "comparison": {
+          "mae_improvement": 1.069153,
+          "mae_improvement_pct": 12.58,
+          "rmse_improvement": 2.577935,
+          "rmse_improvement_pct": 18.9,
+          "r2_gain": 0.301688,
+          "rf_beats_persistence_mae": true,
+          "rf_beats_persistence_rmse": true,
+          "rf_beats_persistence_r2": true
+        }
+      },
+      "ram": {
+        "target": "mem_used_gib_15m",
+        "unit": "GiB",
+        "persistence_baseline": {
+          "n_samples": 7697,
+          "target_mean": 1.525957,
+          "target_std": 0.817132,
+          "mae": 0.043882,
+          "rmse": 0.066065,
+          "r2": 0.993463
+        },
+        "random_forest": {
+          "n_samples": 7697,
+          "target_mean": 1.525957,
+          "target_std": 0.817132,
+          "mae": 0.080892,
+          "rmse": 0.128384,
+          "r2": 0.975315
+        },
+        "comparison": {
+          "mae_improvement": -0.03701,
+          "mae_improvement_pct": -84.34,
+          "rmse_improvement": -0.062319,
+          "rmse_improvement_pct": -94.33,
+          "r2_gain": -0.018148,
+          "rf_beats_persistence_mae": false,
+          "rf_beats_persistence_rmse": false,
+          "rf_beats_persistence_r2": false
+        }
+      }
+    },
+    "test_evaluation": {
+      "cpu": {
+        "target": "cpu_utilization_pct_15m",
+        "unit": "%",
+        "persistence_baseline": {
+          "n_samples": 12426,
+          "target_mean": 23.532223,
+          "target_std": 30.872192,
+          "mae": 17.38146,
+          "rmse": 32.15942,
+          "r2": -0.085129
+        },
+        "random_forest": {
+          "n_samples": 12426,
+          "target_mean": 23.532223,
+          "target_std": 30.872192,
+          "mae": 17.21074,
+          "rmse": 25.665341,
+          "r2": 0.308871
+        },
+        "comparison": {
+          "mae_improvement": 0.17072,
+          "mae_improvement_pct": 0.98,
+          "rmse_improvement": 6.494079,
+          "rmse_improvement_pct": 20.19,
+          "r2_gain": 0.394,
+          "rf_beats_persistence_mae": true,
+          "rf_beats_persistence_rmse": true,
+          "rf_beats_persistence_r2": true
+        }
+      },
+      "ram": {
+        "target": "mem_used_gib_15m",
+        "unit": "GiB",
+        "persistence_baseline": {
+          "n_samples": 12426,
+          "target_mean": 1.054862,
+          "target_std": 0.351093,
+          "mae": 0.023163,
+          "rmse": 0.032694,
+          "r2": 0.991328
+        },
+        "random_forest": {
+          "n_samples": 12426,
+          "target_mean": 1.054862,
+          "target_std": 0.351093,
+          "mae": 0.062225,
+          "rmse": 0.082277,
+          "r2": 0.945083
+        },
+        "comparison": {
+          "mae_improvement": -0.039062,
+          "mae_improvement_pct": -168.64,
+          "rmse_improvement": -0.049583,
+          "rmse_improvement_pct": -151.66,
+          "r2_gain": -0.046245,
+          "rf_beats_persistence_mae": false,
+          "rf_beats_persistence_rmse": false,
+          "rf_beats_persistence_r2": false
+        }
+      }
+    }
+  },
+  "preprocessing_requirements": [
+    "Chronological timestamp sorting and deduplication within each isolated run_id",
+    "Verified positive sampling interval calculation mapped to physical lookbacks (30s..300s lags, 60s..600s trailing stats)",
+    "Strict gap isolation (3.0 * sampling_interval_sec) and >= 300s prior history required for inference",
+    "Preserve raw percentage (%) for CPU and Gibibytes (GiB) for RAM"
+  ]
+}
