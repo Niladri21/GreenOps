@@ -43,3 +43,15 @@ class CPUCollector:
         except Exception as exc:
             logger.error(f"CPU collection failure: {exc}", exc_info=True)
             return None
+
+    def collect_dict(self) -> Optional[dict]:
+        """Harvest CPU telemetry and return as a standardized dictionary."""
+        stats = self.collect()
+        if not stats:
+            return None
+        return {
+            "utilization_percent": stats.usage_percent,
+            "physical_cores": stats.physical_cores,
+            "logical_cores": stats.logical_cores,
+            "frequency_mhz": stats.frequency_mhz,
+        }
