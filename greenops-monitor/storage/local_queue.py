@@ -93,6 +93,21 @@ class LocalQueue:
                     );
                     """
                 )
+                # Schema migration: check for missing columns in pre-existing database files
+                existing_cols = {
+                    row["name"] for row in conn.execute("PRAGMA table_info(telemetry_outbox);").fetchall()
+                }
+                if "next_attempt_at" not in existing_cols:
+                    conn.execute("ALTER TABLE telemetry_outbox ADD COLUMN next_attempt_at REAL;")
+                if "delivered_at" not in existing_cols:
+                    conn.execute("ALTER TABLE telemetry_outbox ADD COLUMN delivered_at REAL;")
+                if "last_error" not in existing_cols:
+                    conn.execute("ALTER TABLE telemetry_outbox ADD COLUMN last_error TEXT;")
+                if "timestamp" not in existing_cols:
+                    conn.execute("ALTER TABLE telemetry_outbox ADD COLUMN timestamp TEXT;")
+                    if "timestamp_utc" in existing_cols:
+                        conn.execute("UPDATE telemetry_outbox SET timestamp = timestamp_utc WHERE timestamp IS NULL;")
+
                 conn.execute(
                     """
                     CREATE INDEX IF NOT EXISTS idx_outbox_status_next 
