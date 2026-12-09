@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1500" height="360" viewBox="0 0 1500 360" role="img" aria-labelledby="t d">
+<title id="t">GreenOps — Telemetry-driven infrastructure monitoring and sustainability.</title><desc id="d">A charcoal and deep burgundy technical banner with neon lime accents, terminal details and circuit traces.</desc>
+<defs><linearGradient id="b" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#100D10"/><stop offset=".58" stop-color="#24121B"/><stop offset="1" stop-color="#09090C"/></linearGradient><pattern id="g" width="36" height="36" patternUnits="userSpaceOnUse"><path d="M36 0H0V36" fill="none" stroke="#B85A79" stroke-opacity=".11"/></pattern><radialGradient id="r"><stop stop-color="#9C3157" stop-opacity=".45"/><stop offset="1" stop-color="#9C3157" stop-opacity="0"/></radialGradient></defs>
+<rect width="1500" height="360" fill="url(#b)"/><rect width="1500" height="360" fill="url(#g)"/><ellipse cx="1180" cy="175" rx="380" ry="250" fill="url(#r)"/>
+<g fill="none" stroke="#B44A6C" stroke-opacity=".48" stroke-width="2"><path d="M880 0V65H1010V120H1140"/><path d="M980 360V300H1110V250H1270V190H1500"/><path d="M1280 0V55H1380V105H1500"/><path d="M1090 20V55H1160V90"/></g>
+<g fill="#C6FF55"><circle cx="1140" cy="120" r="4"/><circle cx="1270" cy="190" r="4"/><circle cx="1380" cy="105" r="4"/></g>
+<text x="76" y="76" fill="#C6FF55" font-family="monospace" font-size="15" letter-spacing="4">GREENOPS / PROJECT SYSTEM</text>
+<text x="76" y="166" fill="#F4EDEF" font-family="Arial,Helvetica,sans-serif" font-size="62" font-weight="700">GreenOps</text>
+<rect x="76" y="192" width="70" height="4" rx="2" fill="#C6FF55"/>
+<text x="76" y="244" fill="#D6C5CC" font-family="Arial,Helvetica,sans-serif" font-size="24">Telemetry-driven infrastructure monitoring and sustainability.</text>
+<text x="76" y="302" fill="#A68F99" font-family="monospace" font-size="14" letter-spacing="2">NILADRI.DEV  //  BUILD • LEARN • ITERATE</text>
+<g transform="translate(1130 95)"><rect width="270" height="170" rx="14" fill="#100D10" stroke="#783149" stroke-width="2"/><path d="M0 42H270" stroke="#783149"/><circle cx="20" cy="21" r="5" fill="#C66A80"/><circle cx="40" cy="21" r="5" fill="#C6FF55"/><circle cx="60" cy="21" r="5" fill="#77636D"/><text x="22" y="82" fill="#C6FF55" font-family="monospace" font-size="15">$ greenops</text><text x="22" y="111" fill="#EDE3E7" font-family="monospace" font-size="13">status: active</text><text x="22" y="137" fill="#BDAAB2" font-family="monospace" font-size="12">[ secure • build • repeat ]</text></g>
+</svg>
