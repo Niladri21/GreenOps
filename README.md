@@ -1,4 +1,17 @@
+<div align="center">
+
+<img src="assets/repo-banner.svg" alt="GreenOps project banner" width="100%" />
+
+**A Python-based infrastructure telemetry and sustainability platform.**
+
+[![Repository](https://img.shields.io/badge/Source-GitHub-C6FF55?style=for-the-badge&labelColor=171316&logo=github&logoColor=white)](https://github.com/Niladri21/GreenOps)
+
+</div>
+
+---
+
 # GreenOps — Autonomous Cloud & Infrastructure Sustainability Platform
+
 
 GreenOps is an enterprise-grade telemetry collection and infrastructure monitoring agent built in Python. Designed to run on bare-metal physical servers, developer workstations, virtual machines, and cloud instances (AWS EC2), GreenOps continuously harvests high-fidelity hardware metrics, scrapes external Prometheus/Node Exporter targets, and dispatches validated, normalized telemetry batches using a two-phase commit protocol to prevent data loss.
 
